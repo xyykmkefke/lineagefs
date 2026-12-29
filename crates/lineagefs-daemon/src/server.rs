@@ -1,0 +1,959 @@
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path as AxPath, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use crossbeam_channel::{Receiver, Sender};
+use futures_util::{SinkExt, StreamExt};
+use lineagefs_bridge::{build_pdfdecomp_url, BridgeEvent};
+use lineagefs_core::container::parse_delimited_rows;
+use lineagefs_core::model::{
+    ClusterIsland, FileFeatures, FileId, FileMeta, FileNode, GpuCardInstance, IslandId, ScanStats,
+    StackId, TopologyExport,
+};
+use lineagefs_core::thumbnail::{encode_png, generate_thumbnail, generate_tile};
+use lineagefs_core::util::{
+    constant_time_eq, extension_lower, file_name, language_for_extension, mime_for_extension,
+    normalize_path_key, now_ms, random_token, safe_join_under,
+};
+use lineagefs_store::Store;
+use parking_lot::{Mutex, RwLock};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::sync::broadcast;
+use tower_http::compression::CompressionLayer;
+use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
+
+use crate::engine::{diff_scan_paths, GraphEngine};
+use crate::watcher::WatchBatch;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BridgeInfo {
+    pub ws_url: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum IndexCommand {
+    Paths(Vec<PathBuf>),
+    Rescan,
+    Reload,
+    BridgeEvent(BridgeEvent),
+    Shutdown,
+}
+
+pub struct AppState {
+    pub store: Arc<Store>,
+    pub engine: Arc<RwLock<GraphEngine>>,
+    pub roots: Vec<PathBuf>,
+    pub ws_token: String,
+    pub bridge: Arc<RwLock<Option<BridgeInfo>>>,
+    pub events: broadcast::Sender<String>,
+    pub cmd_tx: Sender<IndexCommand>,
+    pub scan_stats: Arc<RwLock<Option<ScanStats>>>,
+    pub started_at_ms: i64,
+    pub web_dist: Option<PathBuf>,
+    pub thumb_cache: Mutex<HashMap<(FileId, u32), Vec<u8>>>,
+    pub atlas_cache: Mutex<Option<Vec<u8>>>,
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    let api = Router::new()
+        .route("/api/health", get(health))
+        .route("/api/meta", get(meta))
+        .route("/api/instances.bin", get(instances_bin))
+        .route("/api/islands", get(islands))
+        .route("/api/lineage/{id}", get(lineage))
+        .route("/api/stack/{id}", get(stack_detail))
+        .route("/api/quicklook/{id}", get(quicklook))
+        .route("/api/thumbnail/{id}", get(thumbnail))
+        .route("/api/raw/{id}", get(raw_file))
+        .route("/api/atlas.bin", get(atlas_bin))
+        .route("/api/export/topology", get(export_topology_get))
+        .route("/api/export", post(export_topology_post))
+        .route("/api/archive", post(archive_stack))
+        .route("/api/archive/history", get(archive_history))
+        .route("/api/restore", post(restore_archive))
+        .route("/api/pin", post(pin))
+        .route("/api/move", post(move_file))
+        .route("/api/move_island", post(move_island))
+        .route("/api/rescan", post(rescan))
+        .route("/api/open", post(open_file))
+        .route("/api/pdfdecomp/{id}", get(pdfdecomp_url))
+        .route("/ws", get(ws_handler))
+        .with_state(state.clone());
+    let router = if let Some(dist) = &state.web_dist {
+        let index = dist.join("index.html");
+        api.fallback_service(ServeDir::new(dist).not_found_service(ServeFile::new(index)))
+    } else {
+        api.fallback(|| async {
+            Html(
+                "<!doctype html><meta charset=utf-8><title>LineageFS</title><body style=\"font-family:system-ui;background:#0b0f17;color:#e5e7eb;padding:40px\"><h1>LineageFS daemon</h1><p>Web UI dist not found. Run <code>npm run build</code> in <code>packages/lighttable-web</code> or pass <code>--web-dist</code>.</p></body>",
+            )
+        })
+    };
+    router
+        .layer(CompressionLayer::new())
+        .layer(CorsLayer::permissive())
+}
+
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    state: Arc<AppState>,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
+    let app = build_router(state);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    Ok(())
+}
+
+async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let (files, islands, stacks, edges) = {
+        let engine = state.engine.read();
+        (engine.files.len(), engine.islands.len(), engine.stacks.len(), engine.edges.len())
+    };
+    let store_stats = state.store.stats().unwrap_or_default();
+    let bridge = state.bridge.read().clone();
+    let scan_stats = state.scan_stats.read().clone();
+    Json(json!({
+        "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
+        "roots": state.roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
+        "files": files,
+        "islands": islands,
+        "stacks": stacks,
+        "edges": edges,
+        "store": store_stats,
+        "ws_token": state.ws_token,
+        "bridge": bridge,
+        "scan_stats": scan_stats,
+        "vram_cap_bytes": 384u64 * 1024 * 1024,
+        "started_at_ms": state.started_at_ms,
+        "now_ms": now_ms()
+    }))
+}
+
+async fn meta(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let compact = q
+        .get("compact")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let engine = state.engine.read();
+    let files = engine.meta_list();
+    let islands = engine.islands_sorted();
+    let stacks = engine.stacks_sorted();
+    let edge_count = engine.edges.len();
+    let edges = if compact { Vec::new() } else { engine.edges_sorted() };
+    Json(json!({
+        "files": files,
+        "islands": islands,
+        "stacks": stacks,
+        "edges": edges,
+        "edge_count": edge_count,
+        "stats": state.store.stats().unwrap_or_default()
+    }))
+}
+
+async fn instances_bin(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let bbox = match (
+        q.get("min_x").and_then(|v| v.parse::<f32>().ok()),
+        q.get("min_y").and_then(|v| v.parse::<f32>().ok()),
+        q.get("max_x").and_then(|v| v.parse::<f32>().ok()),
+        q.get("max_y").and_then(|v| v.parse::<f32>().ok()),
+    ) {
+        (Some(a), Some(b), Some(c), Some(d)) => Some((a, b, c, d)),
+        _ => None,
+    };
+    let instances: Vec<GpuCardInstance> = state.engine.read().instances(bbox);
+    let count = instances.len();
+    let bytes: &[u8] = bytemuck::cast_slice(&instances);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header("X-Instance-Count", count.to_string())
+        .header("X-Instance-Stride", "48")
+        .body(Body::from(bytes.to_vec()))
+        .unwrap()
+}
+
+async fn islands(State(state): State<Arc<AppState>>) -> Json<Vec<ClusterIsland>> {
+    Json(state.engine.read().islands_sorted())
+}
+
+async fn lineage(State(state): State<Arc<AppState>>, AxPath(id): AxPath<u64>) -> Response {
+    match state.engine.read().lineage_for(id) {
+        Some(view) => Json(view).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({"error":"file not found"}))).into_response(),
+    }
+}
+
+async fn stack_detail(State(state): State<Arc<AppState>>, AxPath(id): AxPath<u64>) -> Response {
+    match state.engine.read().stack_detail(id) {
+        Some(detail) => Json(detail).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({"error":"stack not found"}))).into_response(),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct QuickLookData {
+    file: FileMeta,
+    kind: String,
+    language: Option<String>,
+    text: Option<String>,
+    pages: Option<Vec<String>>,
+    rows: Option<Vec<Vec<String>>>,
+    url: Option<String>,
+    thumbnail_url: Option<String>,
+    mime: Option<String>,
+    page_count: u32,
+    sheet_count: u32,
+    keywords: Vec<String>,
+    payload_kind: String,
+    chunk_count: u32,
+    size_bytes: u64,
+    message: Option<String>,
+}
+
+async fn quicklook(State(state): State<Arc<AppState>>, AxPath(id): AxPath<u64>) -> Response {
+    let (file, feat) = {
+        let engine = state.engine.read();
+        let Some(file) = engine.files.get(&id).cloned() else {
+            return (StatusCode::NOT_FOUND, Json(json!({"error":"file not found"}))).into_response();
+        };
+        let feat = engine.features.get(&id).cloned().unwrap_or_default();
+        (file, feat)
+    };
+    let meta = FileMeta::from(&file);
+    let ext = file.extension.to_ascii_lowercase();
+    let text = feat.text_excerpt.clone();
+    let mut data = QuickLookData {
+        file: meta,
+        kind: "binary".to_string(),
+        language: None,
+        text: None,
+        pages: None,
+        rows: None,
+        url: None,
+        thumbnail_url: Some(format!("/api/thumbnail/{id}?size=512")),
+        mime: Some(mime_for_extension(&ext).to_string()),
+        page_count: feat.page_count,
+        sheet_count: feat.sheet_count,
+        keywords: feat.keywords.clone(),
+        payload_kind: feat.payload_kind.clone(),
+        chunk_count: feat.chunk_count,
+        size_bytes: file.size_bytes,
+        message: None,
+    };
+    match file.kind {
+        lineagefs_core::model::FileKind::Image => {
+            data.kind = "image".to_string();
+            data.url = Some(format!("/api/raw/{id}"));
+        }
+        lineagefs_core::model::FileKind::Audio => {
+            data.kind = "audio".to_string();
+            data.url = Some(format!("/api/raw/{id}"));
+        }
+        lineagefs_core::model::FileKind::Video => {
+            data.kind = "video".to_string();
+            data.url = Some(format!("/api/raw/{id}"));
+        }
+        lineagefs_core::model::FileKind::Pdf => {
+            data.kind = "pdf".to_string();
+            data.url = Some(format!("/api/raw/{id}"));
+            let pages: Vec<String> = if text.trim().is_empty() {
+                Vec::new()
+            } else {
+                text.split('\x0c').map(|p| p.trim().to_string()).collect()
+            };
+            data.page_count = data.page_count.max(pages.len() as u32);
+            data.pages = Some(pages);
+            data.text = Some(text);
+        }
+        lineagefs_core::model::FileKind::Spreadsheet | lineagefs_core::model::FileKind::Data => {
+            if ext == "csv" || ext == "tsv" {
+                data.kind = "table".to_string();
+                let delim = if ext == "tsv" { '\t' } else { ',' };
+                data.rows = Some(parse_delimited_rows(&text, delim, 100));
+                data.text = Some(text);
+            } else if ext == "xlsx" {
+                data.kind = "table".to_string();
+                let mut rows: Vec<Vec<String>> = Vec::new();
+                for line in text.lines().take(100) {
+                    if line.starts_with("## ") {
+                        rows.push(vec![line.trim_start_matches("## ").to_string()]);
+                    } else {
+                        rows.push(line.split('\t').map(|s| s.to_string()).collect());
+                    }
+                }
+                data.rows = Some(rows);
+                data.text = Some(text);
+            } else {
+                data.kind = "code".to_string();
+                data.language = Some(language_for_extension(&ext).to_string());
+                data.text = Some(text);
+            }
+        }
+        lineagefs_core::model::FileKind::Code => {
+            data.kind = "code".to_string();
+            data.language = Some(language_for_extension(&ext).to_string());
+            data.text = Some(text);
+        }
+        lineagefs_core::model::FileKind::Text
+        | lineagefs_core::model::FileKind::Document
+        | lineagefs_core::model::FileKind::Presentation
+        | lineagefs_core::model::FileKind::Ebook => {
+            data.kind = if ext == "md" || ext == "markdown" {
+                "markdown".to_string()
+            } else {
+                "text".to_string()
+            };
+            data.language = Some(language_for_extension(&ext).to_string());
+            data.text = Some(text);
+        }
+        _ => {
+            data.message = Some("No inline preview for this file type. Use Open with default app.".to_string());
+        }
+    }
+    Json(data).into_response()
+}
+
+async fn thumbnail(
+    State(state): State<Arc<AppState>>,
+    AxPath(id): AxPath<u64>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let size = q
+        .get("size")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(64)
+        .clamp(32, 1024);
+    let cache_key = (id, size);
+    if let Some(png) = state.thumb_cache.lock().get(&cache_key).cloned() {
+        return png_response(png);
+    }
+    let (file, feat) = {
+        let engine = state.engine.read();
+        let Some(file) = engine.files.get(&id).cloned() else {
+            return (StatusCode::NOT_FOUND, "not found").into_response();
+        };
+        let feat = engine.features.get(&id).cloned();
+        (file, feat)
+    };
+    let path = PathBuf::from(&file.absolute_path);
+    let rgba = if size <= 64 {
+        generate_tile(&file, &path, feat.as_ref())
+    } else {
+        generate_thumbnail(&file, &path, feat.as_ref(), size)
+    };
+    let w = if size <= 64 { 64 } else { size };
+    let png = match encode_png(&rgba, w, w) {
+        Ok(p) => p,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let mut cache = state.thumb_cache.lock();
+    if cache.len() > 4096 {
+        cache.clear();
+    }
+    cache.insert(cache_key, png.clone());
+    png_response(png)
+}
+
+fn png_response(png: Vec<u8>) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/png")
+        .header(header::CACHE_CONTROL, "public, max-age=60")
+        .body(Body::from(png))
+        .unwrap()
+}
+
+async fn raw_file(
+    State(state): State<Arc<AppState>>,
+    AxPath(id): AxPath<u64>,
+    headers: HeaderMap,
+) -> Response {
+    let file = {
+        let engine = state.engine.read();
+        match engine.files.get(&id).cloned() {
+            Some(f) => f,
+            None => return (StatusCode::NOT_FOUND, "not found").into_response(),
+        }
+    };
+    let path = PathBuf::from(&file.absolute_path);
+    if !path_under_roots(&state.roots, &path) {
+        return (StatusCode::FORBIDDEN, "outside mounted roots").into_response();
+    }
+    let meta = match tokio::fs::metadata(&path).await {
+        Ok(m) => m,
+        Err(e) => return (StatusCode::NOT_FOUND, e.to_string()).into_response(),
+    };
+    let total = meta.len();
+    let mime = mime_for_extension(&file.extension);
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let (start, end, status) = if let Some(r) = range {
+        match parse_range(r, total) {
+            Some((s, e)) => (s, e, StatusCode::PARTIAL_CONTENT),
+            None => return (StatusCode::RANGE_NOT_SATISFIABLE, "invalid range").into_response(),
+        }
+    } else {
+        (0, total.saturating_sub(1), StatusCode::OK)
+    };
+    let len = if total == 0 { 0 } else { end.saturating_sub(start) + 1 };
+    let mut f = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    if let Err(e) = f.seek(std::io::SeekFrom::Start(start)).await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    let mut buf = vec![0u8; len as usize];
+    if let Err(e) = f.read_exact(&mut buf).await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, len.to_string());
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
+    }
+    builder.body(Body::from(buf)).unwrap()
+}
+
+fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    let spec = header.strip_prefix("bytes=")?;
+    let (a, b) = spec.split_once('-')?;
+    if total == 0 {
+        return None;
+    }
+    if a.is_empty() {
+        let suffix: u64 = b.parse().ok()?;
+        let start = total.saturating_sub(suffix);
+        return Some((start, total - 1));
+    }
+    let start: u64 = a.parse().ok()?;
+    let end = if b.is_empty() {
+        total - 1
+    } else {
+        b.parse::<u64>().ok()?.min(total - 1)
+    };
+    if start > end || start >= total {
+        return None;
+    }
+    Some((start, end))
+}
+
+async fn atlas_bin(State(state): State<Arc<AppState>>) -> Response {
+    if let Some(bytes) = state.atlas_cache.lock().clone() {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CACHE_CONTROL, "public, max-age=60")
+            .body(Body::from(bytes))
+            .unwrap();
+    }
+    let (files, features) = {
+        let engine = state.engine.read();
+        let mut files: Vec<FileNode> = engine
+            .files
+            .values()
+            .filter(|f| f.id >= 1 && f.id <= crate::engine::ATLAS_TILE_LIMIT as u64)
+            .cloned()
+            .collect();
+        files.sort_by_key(|f| f.id);
+        let features = engine.features.clone();
+        (files, features)
+    };
+    let mut tiles = Vec::with_capacity(files.len());
+    for file in &files {
+        let feat = features.get(&file.id);
+        let rgba = generate_tile(file, Path::new(&file.absolute_path), feat);
+        tiles.push(lineagefs_gpu::atlas::AtlasTileInput {
+            file_id: file.id,
+            tile_index: crate::engine::tile_index_for_file(file.id),
+            rgba,
+        });
+    }
+    match lineagefs_gpu::atlas::build_atlas_payload(&tiles) {
+        Ok(payload) => {
+            let bytes = payload.to_bytes();
+            *state.atlas_cache.lock() = Some(bytes.clone());
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .header(header::CACHE_CONTROL, "public, max-age=60")
+                .body(Body::from(bytes))
+                .unwrap()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn export_topology_get(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let island_id = q.get("island_id").and_then(|s| s.parse::<u64>().ok());
+    match state.store.export_topology(island_id) {
+        Ok(topo) => Json(topo).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ExportRequest {
+    island_id: Option<IslandId>,
+    out_path: Option<String>,
+}
+
+async fn export_topology_post(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ExportRequest>,
+) -> Response {
+    match state.store.export_topology(req.island_id) {
+        Ok(topo) => {
+            let mut written = None;
+            if let Some(out) = &req.out_path {
+                let path = PathBuf::from(out);
+                let json = match serde_json::to_string_pretty(&topo) {
+                    Ok(j) => j,
+                    Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+                };
+                if let Err(e) = std::fs::write(&path, json) {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+                }
+                written = Some(path.to_string_lossy().to_string());
+            }
+            Json(json!({"topology": topo, "written_to": written})).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct StackRequest {
+    stack_id: StackId,
+}
+
+async fn archive_history(State(state): State<Arc<AppState>>) -> Response {
+    match state.store.list_archive_transactions() {
+        Ok(transactions) => Json(json!({"transactions": transactions})).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+async fn archive_stack(State(state): State<Arc<AppState>>, Json(req): Json<StackRequest>) -> Response {
+    match state.store.archive_old_versions(req.stack_id) {
+        Ok(tx) => {
+            reload_engine(&state);
+            let _ = state.events.send(json!({"type":"graph_reloaded","reason":"archive","transaction":tx}).to_string());
+            Json(json!({"transaction": tx})).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RestoreRequest {
+    transaction_id: u64,
+}
+
+async fn restore_archive(State(state): State<Arc<AppState>>, Json(req): Json<RestoreRequest>) -> Response {
+    match state.store.restore_archive(req.transaction_id) {
+        Ok(tx) => {
+            reload_engine(&state);
+            let _ = state.events.send(json!({"type":"graph_reloaded","reason":"restore","transaction":tx}).to_string());
+            Json(json!({"transaction": tx})).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+fn reload_engine(state: &AppState) {
+    let cfg = state.engine.read().cfg;
+    if let Ok(engine) = GraphEngine::load_from_store(&state.store, cfg) {
+        *state.engine.write() = engine;
+    }
+}
+
+#[derive(Deserialize)]
+struct PinRequest {
+    file_id: Option<FileId>,
+    island_id: Option<IslandId>,
+    pinned: bool,
+}
+
+async fn pin(State(state): State<Arc<AppState>>, Json(req): Json<PinRequest>) -> Response {
+    if let Some(fid) = req.file_id {
+        if let Err(e) = state.store.set_file_pinned(fid, req.pinned) {
+            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+        if let Some(f) = state.engine.write().files.get_mut(&fid) {
+            f.is_pinned = req.pinned;
+        }
+        let _ = state.events.send(json!({"type":"pin_updated","file_id":fid,"pinned":req.pinned}).to_string());
+        return Json(json!({"ok":true})).into_response();
+    }
+    if let Some(iid) = req.island_id {
+        if let Err(e) = state.store.set_island_pinned(iid, req.pinned) {
+            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+        if let Some(i) = state.engine.write().islands.get_mut(&iid) {
+            i.is_pinned = req.pinned;
+        }
+        let _ = state.events.send(json!({"type":"pin_updated","island_id":iid,"pinned":req.pinned}).to_string());
+        return Json(json!({"ok":true})).into_response();
+    }
+    (StatusCode::BAD_REQUEST, "file_id or island_id required").into_response()
+}
+
+#[derive(Deserialize)]
+struct MoveRequest {
+    file_id: FileId,
+    x: f64,
+    y: f64,
+}
+
+async fn move_file(State(state): State<Arc<AppState>>, Json(req): Json<MoveRequest>) -> Response {
+    if let Err(e) = state.store.update_file_position(req.file_id, req.x, req.y, true) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    if let Some(f) = state.engine.write().files.get_mut(&req.file_id) {
+        f.pos_x = req.x;
+        f.pos_y = req.y;
+        f.is_pinned = true;
+    }
+    let _ = state.events.send(json!({"type":"file_moved","file_id":req.file_id,"x":req.x,"y":req.y,"pinned":true}).to_string());
+    Json(json!({"ok":true})).into_response()
+}
+
+#[derive(Deserialize)]
+struct MoveIslandRequest {
+    island_id: IslandId,
+    x: f64,
+    y: f64,
+}
+
+async fn move_island(State(state): State<Arc<AppState>>, Json(req): Json<MoveIslandRequest>) -> Response {
+    if let Err(e) = state.store.update_island_position(req.island_id, req.x, req.y, true) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    if let Some(i) = state.engine.write().islands.get_mut(&req.island_id) {
+        i.centroid_x = req.x;
+        i.centroid_y = req.y;
+        i.is_pinned = true;
+    }
+    let _ = state.events.send(json!({"type":"island_moved","island_id":req.island_id,"x":req.x,"y":req.y,"pinned":true}).to_string());
+    Json(json!({"ok":true})).into_response()
+}
+
+async fn rescan(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let _ = state.cmd_tx.send(IndexCommand::Rescan);
+    Json(json!({"queued":true}))
+}
+
+#[derive(Deserialize)]
+struct OpenRequest {
+    file_id: FileId,
+}
+
+async fn open_file(State(state): State<Arc<AppState>>, Json(req): Json<OpenRequest>) -> Response {
+    let file = {
+        let engine = state.engine.read();
+        match engine.files.get(&req.file_id).cloned() {
+            Some(f) => f,
+            None => return (StatusCode::NOT_FOUND, "not found").into_response(),
+        }
+    };
+    let path = PathBuf::from(&file.absolute_path);
+    if !path_under_roots(&state.roots, &path) {
+        return (StatusCode::FORBIDDEN, "outside mounted roots").into_response();
+    }
+    match open_with_default_app(&path) {
+        Ok(()) => Json(json!({"opened":true,"path":file.absolute_path})).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+fn open_with_default_app(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(path).spawn()?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(path).spawn()?;
+    }
+    Ok(())
+}
+
+async fn pdfdecomp_url(State(state): State<Arc<AppState>>, AxPath(id): AxPath<u64>) -> Response {
+    let file = {
+        let engine = state.engine.read();
+        match engine.files.get(&id).cloned() {
+            Some(f) => f,
+            None => return (StatusCode::NOT_FOUND, "not found").into_response(),
+        }
+    };
+    let Some(info) = state.bridge.read().clone() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "bridge not running").into_response();
+    };
+    let url = build_pdfdecomp_url(&info.ws_url, &info.token, &file.uri);
+    Json(json!({
+        "url": url,
+        "ws_url": info.ws_url,
+        "token": info.token,
+        "uri": file.uri,
+        "file": FileMeta::from(&file)
+    }))
+    .into_response()
+}
+
+async fn ws_handler(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let token = q.get("token").map(|s| s.as_str()).unwrap_or("");
+    if !constant_time_eq(token.as_bytes(), state.ws_token.as_bytes()) {
+        return (StatusCode::UNAUTHORIZED, "invalid ws token").into_response();
+    }
+    ws.on_upgrade(move |socket| ws_session(socket, state))
+}
+
+async fn ws_session(socket: WebSocket, state: Arc<AppState>) {
+    let (mut sender, mut receiver) = socket.split();
+    let hello = {
+        let engine = state.engine.read();
+        json!({
+            "type":"hello",
+            "files": engine.files.len(),
+            "islands": engine.islands.len(),
+            "stacks": engine.stacks.len(),
+            "edges": engine.edges.len(),
+            "now_ms": now_ms()
+        })
+    };
+    if sender.send(Message::Text(hello.to_string().into())).await.is_err() {
+        return;
+    }
+    let mut rx = state.events.subscribe();
+    loop {
+        tokio::select! {
+            ev = rx.recv() => {
+                match ev {
+                    Ok(text) => {
+                        if sender.send(Message::Text(text.into())).await.is_err() { break; }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = sender.send(Message::Text(json!({"type":"lagged"}).to_string().into())).await;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            msg = receiver.next() => {
+                match msg {
+                    Some(Ok(Message::Text(t))) => {
+                        if t.as_str().contains("\"ping\"") {
+                            let _ = sender.send(Message::Text(json!({"type":"pong","now_ms":now_ms()}).to_string().into())).await;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
+        }
+    }
+}
+
+fn path_under_roots(roots: &[PathBuf], path: &Path) -> bool {
+    let key = normalize_path_key(&path.to_string_lossy());
+    roots.iter().any(|root| {
+        let rk = normalize_path_key(&root.to_string_lossy());
+        key == rk || key.starts_with(&format!("{rk}/"))
+    })
+}
+
+/// Indexer thread: consumes debounced watch batches and bridge/index commands.
+pub fn spawn_indexer(
+    engine: Arc<RwLock<GraphEngine>>,
+    store: Arc<Store>,
+    roots: Vec<PathBuf>,
+    watch_rx: Receiver<WatchBatch>,
+    cmd_rx: Receiver<IndexCommand>,
+    events: broadcast::Sender<String>,
+    bridge_events: Option<broadcast::Sender<BridgeEvent>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("lineagefs-indexer".to_string())
+        .spawn(move || {
+            loop {
+                crossbeam_channel::select! {
+                    recv(watch_rx) -> msg => {
+                        match msg {
+                            Ok(WatchBatch::Paths(paths)) => process_paths(&engine, &store, &paths, &events, &bridge_events),
+                            Ok(WatchBatch::Rescan) => process_rescan(&engine, &store, &roots, &events),
+                            Err(_) => {}
+                        }
+                    }
+                    recv(cmd_rx) -> cmd => {
+                        match cmd {
+                            Ok(IndexCommand::Paths(paths)) => process_paths(&engine, &store, &paths, &events, &bridge_events),
+                            Ok(IndexCommand::Rescan) => process_rescan(&engine, &store, &roots, &events),
+                            Ok(IndexCommand::Reload) => process_reload(&engine, &store, &events),
+                            Ok(IndexCommand::BridgeEvent(ev)) => match ev {
+                                BridgeEvent::FilesChanged { paths } => {
+                                    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+                                    process_paths(&engine, &store, &paths, &events, &bridge_events);
+                                }
+                                BridgeEvent::ArchiveOrRestore => process_reload(&engine, &store, &events),
+                            },
+                            Ok(IndexCommand::Shutdown) => break,
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+        })
+        .expect("spawn indexer")
+}
+
+fn process_paths(
+    engine: &Arc<RwLock<GraphEngine>>,
+    store: &Arc<Store>,
+    paths: &[PathBuf],
+    events: &broadcast::Sender<String>,
+    bridge_events: &Option<broadcast::Sender<BridgeEvent>>,
+) {
+    if paths.is_empty() {
+        return;
+    }
+    let result = {
+        let mut eng = engine.write();
+        eng.apply_changes(store, paths)
+    };
+    match result {
+        Ok(change) => {
+            if !change.upserted_files.is_empty()
+                || !change.removed_file_ids.is_empty()
+                || !change.upserted_islands.is_empty()
+                || !change.removed_island_ids.is_empty()
+                || !change.upserted_stacks.is_empty()
+                || !change.removed_stack_ids.is_empty()
+                || !change.added_edges.is_empty()
+                || !change.removed_edge_ids.is_empty()
+            {
+                let payload = json!({
+                    "type":"graph_delta",
+                    "upserted_files": change.upserted_files,
+                    "removed_file_ids": change.removed_file_ids,
+                    "upserted_islands": change.upserted_islands,
+                    "removed_island_ids": change.removed_island_ids,
+                    "upserted_stacks": change.upserted_stacks,
+                    "removed_stack_ids": change.removed_stack_ids,
+                    "added_edges": change.added_edges,
+                    "removed_edge_ids": change.removed_edge_ids,
+                    "duration_ms": change.duration_ms,
+                    "now_ms": now_ms()
+                });
+                let _ = events.send(payload.to_string());
+            }
+            if let Some(tx) = bridge_events {
+                let _ = tx.send(BridgeEvent::FilesChanged {
+                    paths: paths.iter().map(|p| p.to_string_lossy().to_string()).collect(),
+                });
+            }
+        }
+        Err(e) => {
+            let _ = events.send(json!({"type":"index_error","message":e.to_string()}).to_string());
+        }
+    }
+}
+
+fn process_rescan(
+    engine: &Arc<RwLock<GraphEngine>>,
+    store: &Arc<Store>,
+    roots: &[PathBuf],
+    events: &broadcast::Sender<String>,
+) {
+    let _ = events.send(json!({"type":"rescan_started","now_ms":now_ms()}).to_string());
+    let paths = {
+        let eng = engine.read();
+        diff_scan_paths(roots, &eng)
+    };
+    if !paths.is_empty() {
+        let result = {
+            let mut eng = engine.write();
+            eng.apply_changes(store, &paths)
+        };
+        match result {
+            Ok(change) => {
+                let _ = events.send(
+                    json!({
+                        "type":"graph_delta",
+                        "upserted_files": change.upserted_files,
+                        "removed_file_ids": change.removed_file_ids,
+                        "upserted_islands": change.upserted_islands,
+                        "removed_island_ids": change.removed_island_ids,
+                        "upserted_stacks": change.upserted_stacks,
+                        "removed_stack_ids": change.removed_stack_ids,
+                        "added_edges": change.added_edges,
+                        "removed_edge_ids": change.removed_edge_ids,
+                        "duration_ms": change.duration_ms,
+                        "rescan": true,
+                        "now_ms": now_ms()
+                    })
+                    .to_string(),
+                );
+            }
+            Err(e) => {
+                let _ = events.send(json!({"type":"index_error","message":e.to_string()}).to_string());
+            }
+        }
+    }
+    let _ = events.send(json!({"type":"rescan_complete","paths":paths.len(),"now_ms":now_ms()}).to_string());
+}
+
+fn process_reload(engine: &Arc<RwLock<GraphEngine>>, store: &Arc<Store>, events: &broadcast::Sender<String>) {
+    let cfg = engine.read().cfg;
+    match GraphEngine::load_from_store(store, cfg) {
+        Ok(new_engine) => {
+            let files = new_engine.files.len();
+            let islands = new_engine.islands.len();
+            *engine.write() = new_engine;
+            let _ = events.send(json!({"type":"graph_reloaded","files":files,"islands":islands,"now_ms":now_ms()}).to_string());
+        }
+        Err(e) => {
+            let _ = events.send(json!({"type":"index_error","message":e.to_string()}).to_string());
+        }
+    }
+}
+
+pub fn make_ws_token() -> String {
+    random_token(24)
+}
