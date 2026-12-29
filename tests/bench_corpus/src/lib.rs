@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -290,7 +289,7 @@ pub fn run_accuracy_gate() -> Result<serde_json::Value> {
     let mut files: Vec<FileNode> = Vec::new();
     let mut features: HashMap<FileId, FileFeatures> = HashMap::new();
     let mut id = 1u64;
-    let mut add = |name: &str, bytes: Vec<u8>, mtime: i64, files: &mut Vec<FileNode>, features: &mut HashMap<FileId, FileFeatures>, id: &mut u64| -> Result<()> {
+    let add = |name: &str, bytes: Vec<u8>, mtime: i64, files: &mut Vec<FileNode>, features: &mut HashMap<FileId, FileFeatures>, id: &mut u64| -> Result<()> {
         let path = dir.path().join(name);
         fs::write(&path, bytes)?;
         let analysis = analyze_file(&path)?;

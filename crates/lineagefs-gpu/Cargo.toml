@@ -16,5 +16,4 @@ pollster.workspace = true
 texture-compressor.workspace = true
 image.workspace = true
 rayon.workspace = true
-parking_lot.workspace = true
 clap.workspace = true

@@ -10,8 +10,7 @@ use crate::container::unpack_bytes;
 use crate::embedding::{embed_text, extract_keywords, semantic_text};
 use crate::model::{FileAnalysis, FileKind};
 use crate::util::{
-    blake3_file, blake3_hex, extension_lower, file_name, read_file_capped, system_time_ms,
-    truncate_chars,
+    blake3_file, blake3_hex, extension_lower, file_name, system_time_ms, truncate_chars,
 };
 
 pub const ANALYSIS_READ_CAP: usize = 64 * 1024 * 1024;

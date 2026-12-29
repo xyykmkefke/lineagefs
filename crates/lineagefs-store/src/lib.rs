@@ -848,7 +848,7 @@ impl Store {
     pub fn restore_archive(&self, transaction_id: u64) -> Result<ArchiveTransaction> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
-        let (kind, status, created_at, restored_at, note): (String, String, i64, Option<i64>, String) = tx
+        let (kind, status, created_at, _restored_at, note): (String, String, i64, Option<i64>, String) = tx
             .query_row(
                 "SELECT kind, status, created_at_ms, restored_at_ms, note FROM archive_transactions WHERE id=?1",
                 params![transaction_id as i64],

@@ -283,7 +283,7 @@ pub fn mime_for_extension(ext: &str) -> &'static str {
 pub fn read_file_capped(path: &Path, cap: usize) -> std::io::Result<(Vec<u8>, u64)> {
     let meta = std::fs::metadata(path)?;
     let total = meta.len();
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     let mut buf = Vec::with_capacity(total.min(cap as u64) as usize);
     let mut take = file.take(cap as u64);
     take.read_to_end(&mut buf)?;

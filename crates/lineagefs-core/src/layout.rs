@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use rayon::prelude::*;
 
 use crate::embedding::cosine_similarity;
-use crate::lineage::{build_gravity_adjacency, infer_island_title};
+use crate::lineage::infer_island_title;
 use crate::model::{ClusterIsland, FileFeatures, FileId, FileNode, IslandId, LineageEdge};
 use crate::util::{normalize_path_key, path_components_keywords};
 

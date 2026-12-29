@@ -263,9 +263,9 @@ fn append_payload(payload: &mut Vec<u8>, name: &[u8], data: &[u8]) {
 
 fn unpack_pdf(bytes: &[u8]) -> UnpackedContent {
     let mut payload: Vec<u8> = Vec::new();
-    let mut text = String::new();
+    let mut text: String;
     let mut page_count = 0u32;
-    let mut payload_kind = "pdf_streams".to_string();
+    let payload_kind: String;
 
     match lopdf::Document::load_mem(bytes) {
         Ok(doc) => {

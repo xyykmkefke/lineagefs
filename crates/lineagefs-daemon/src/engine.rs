@@ -503,8 +503,14 @@ impl GraphEngine {
         for stack in &stack_changes.upserted_stacks {
             store.upsert_stack(stack)?;
         }
+        for eid in &stack_changes.removed_edge_ids {
+            store.delete_edge(*eid)?;
+        }
         for eid in &edge_changes.removed_edge_ids {
             store.delete_edge(*eid)?;
+        }
+        for edge in &stack_changes.added_edges {
+            store.insert_edge(edge)?;
         }
         for edge in &edge_changes.added_edges {
             store.insert_edge(edge)?;

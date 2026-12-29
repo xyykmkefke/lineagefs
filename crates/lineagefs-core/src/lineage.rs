@@ -108,7 +108,6 @@ pub fn infer_version_stacks(
     if n == 0 {
         return (Vec::new(), HashMap::new(), Vec::new());
     }
-    let id_to_idx: HashMap<FileId, usize> = files.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
     let dir_keys: Vec<String> = files.iter().map(parent_dir_key).collect();
     let ext_keys: Vec<String> = files.iter().map(|f| f.extension.to_ascii_lowercase()).collect();
     let stem_keys: Vec<String> = files

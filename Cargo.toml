@@ -14,7 +14,6 @@ exclude = ["packages/shell-desktop/src-tauri"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-authors = ["LineageFS"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -39,7 +38,6 @@ rand = "0.8"
 base64 = "0.23"
 uuid = { version = "1", features = ["v4"] }
 crossbeam-channel = "0.5"
-ignore = "0.4"
 notify = "9.0"
 rusqlite = { version = "0.44", features = ["bundled"] }
 tokio = { version = "1.55", features = ["full"] }
@@ -50,7 +48,6 @@ futures-util = "0.3"
 wgpu = "31.0.1"
 pollster = "0.4"
 texture-compressor = { version = "0.2.4", default-features = false, features = ["std", "parallel"] }
-png = "0.17"
 
 [profile.release]
 opt-level = 3
