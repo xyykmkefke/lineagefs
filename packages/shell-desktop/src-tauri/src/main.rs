@@ -31,9 +31,23 @@ fn main() {
                     }
                 }
                 if let Some(window) = handle.get_webview_window("main") {
-                    let html = format!(
-                        "<!doctype html><meta charset=utf-8><title>LineageFS · daemon 未启动</title>                         <body style=\"font-family:system-ui;background:#0b0f17;color:#e5e7eb;padding:48px;line-height:1.6\">                         <h1 style=\"color:#f59e0b\">LineageFS daemon 未能启动</h1>                         <p>桌面壳已尝试启动本机 daemon，但 127.0.0.1:{port} 在 3.6 秒内没有响应。</p>                         <p>请检查：<code>lineagefs-daemon.exe</code> 是否与桌面壳在同一目录，或设置环境变量 <code>LINEAGEFS_DAEMON_BIN</code> / <code>LINEAGEFS_ROOT</code> / <code>LINEAGEFS_DB</code>。</p>                         <p>也可以在终端手动运行：<code>lineagefs-daemon.exe serve --root demo_data --db demo.db --bind 127.0.0.1:{port} --web-dist lighttable-web-dist</code>，然后按 Ctrl+R 重试。</p>                         <p style=\"color:#94a3b8\">LineageFS · local-first spatial lineage file system</p></body>"
-                    );
+                    let html = r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LineageFS · daemon 未启动</title><style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{font-family:system-ui,"Microsoft YaHei",sans-serif;background:#0b0f17;color:#e5e7eb;padding:48px;line-height:1.65;overflow-wrap:anywhere}
+main{max-width:900px;margin:0 auto}
+h1{color:#f59e0b;font-size:30px;margin:0 0 20px;line-height:1.3}
+p{margin:0 0 14px;font-size:16px}
+code{font-family:ui-monospace,Consolas,monospace;background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 6px;font-size:13px;white-space:nowrap}
+code.cmd{display:block;margin-top:8px;padding:12px 14px;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;line-height:1.55}
+.foot{color:#94a3b8;margin-top:28px;font-size:13px}
+</style></head><body><main><h1>LineageFS daemon 未能启动</h1>
+<p>桌面壳已尝试启动本机 daemon，但 <code>127.0.0.1:__PORT__</code> 在 3.6 秒内没有响应。</p>
+<p>请检查：<code>lineagefs-daemon.exe</code> 是否与桌面壳在同一目录，或设置环境变量 <code>LINEAGEFS_DAEMON_BIN</code> / <code>LINEAGEFS_ROOT</code> / <code>LINEAGEFS_DB</code>。</p>
+<p>也可以在终端手动运行：<code class="cmd">lineagefs-daemon.exe serve --root demo_data --db demo.db --bind 127.0.0.1:__PORT__ --web-dist lighttable-web-dist</code></p>
+<p>然后按 Ctrl+R 重试。</p>
+<p class="foot">LineageFS · local-first spatial lineage file system</p></main></body></html>"#
+                        .replace("__PORT__", &port.to_string());
                     let js = format!(
                         "document.open(); document.write({}); document.close();",
                         serde_json::to_string(&html).unwrap_or_else(|_| "''".to_string())
