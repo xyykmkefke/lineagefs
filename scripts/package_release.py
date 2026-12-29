@@ -45,6 +45,9 @@ if (proj / "packages/lighttable-web/dist").exists():
     print("synced", dist_dst)
 zip_dir(proj / "demo_data", rel / "demo_data.zip")
 
+copy_if_exists(proj / "LICENSE", rel / "LICENSE")
+copy_if_exists(proj / "CHANGELOG.md", rel / "CHANGELOG.md")
+
 docs = rel / "docs"
 docs.mkdir(exist_ok=True)
 for p in root.glob("LineageFS-*.md"):
