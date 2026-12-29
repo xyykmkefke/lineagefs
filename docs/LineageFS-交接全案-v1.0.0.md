@@ -384,6 +384,6 @@ npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis
 - 远端：`origin` → `https://github.com/xyykmkefke/lineagefs.git`（private，默认分支 `main`）。
 - 标签：`v1.0.0`（annotated tag，指向最新 `main`）。
 - 仓库结构：Rust workspace（5 crates + bench-corpus）、Web 看片台、Tauri 桌面壳、`docs/` 五份报告副本、`benchmarks/`、`.github/workflows/`、`scripts/package_release.py`、README/CHANGELOG/LICENSE/.gitignore/.gitattributes/.editorconfig。
-- 提交历史：13 个按模块拆分的提交（workspace 初始化 → core → store → gpu → bridge → daemon → web → desktop → bench → ci → docs → release 脚本同步 → 交接文档）。
+- 提交历史：按模块拆分的线性提交（workspace 初始化 → core → store → gpu → bridge → daemon → web → desktop → bench → ci → docs → release 脚本同步 → 交接文档）。
 - 入库文件：85 个；`target/`、`node_modules/`、`dist/`、`demo_data/`、`*.db`、日志（除 `benchmarks/*.log`）等已忽略。
 - 发布目录 `release/` 由 `python scripts/package_release.py` 生成，脚本已改为相对路径定位并同步 LICENSE/CHANGELOG/docs，`SHA256SUMS.txt` 139 条校验通过。
