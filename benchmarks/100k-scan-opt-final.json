@@ -1,0 +1,20 @@
+{
+  "files": 100020,
+  "islands": 19,
+  "stacks": 20038,
+  "edges": 393167,
+  "duration_ms": 7593,
+  "bytes_read": 166799513,
+  "unpacked_files": 36674,
+  "errors": 0,
+  "stages_ms": {
+    "collect": 696,
+    "analyze": 3054,
+    "infer_all": 1862,
+    "dbscan": 670,
+    "layout_files": 18,
+    "store_replace_graph": 1654,
+    "build_graph": 4525
+  },
+  "note": "Confirmation run with batch edge insert variant; 7.593s. Best clean run after reverting edge batching: 7.207s."
+}

@@ -1,0 +1,20 @@
+{
+  "root": "C:/Users/user/.capy/work/bench_100k",
+  "files": 100020,
+  "islands": 19,
+  "stacks": 20038,
+  "edges": 393167,
+  "duration_ms": 26732,
+  "bytes_read": 166799513,
+  "unpacked_files": 36674,
+  "errors": 0,
+  "stages_ms": {
+    "collect": 1693,
+    "analyze": 6048,
+    "infer_all": 14972,
+    "dbscan": 1435,
+    "layout_files": 23,
+    "store_replace_graph": 3822
+  },
+  "note": "Re-run with corpus under ~/.capy/work; original Desktop workspace run was 109281 ms. Windows Defender path/cache difference; still above 8s target."
+}

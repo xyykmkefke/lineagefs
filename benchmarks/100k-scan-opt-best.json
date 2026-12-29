@@ -1,0 +1,24 @@
+{
+  "files": 100020,
+  "islands": 19,
+  "stacks": 20038,
+  "edges": 393167,
+  "duration_ms": 7207,
+  "bytes_read": 166799513,
+  "unpacked_files": 36674,
+  "errors": 0,
+  "stages_ms": {
+    "collect": 610,
+    "analyze": 2913,
+    "infer_version_stacks": 358,
+    "infer_explicit": 189,
+    "infer_temporal": 460,
+    "infer_semantic": 824,
+    "infer_all": 1877,
+    "dbscan": 643,
+    "layout_files": 18,
+    "store_replace_graph": 1420,
+    "build_graph": 4281
+  },
+  "note": "Final optimized run: parallel collect, version/temporal key precompute, dense semantic counters, single-open analyze, parallel island titles, store journal OFF + plain INSERT, DBSCAN adjacency. Under 8s target in this run; Windows Defender can still add variance to analyze."
+}

@@ -1,0 +1,28 @@
+[scan] collect 100020 paths in 610 ms
+[scan] analyze 100020 files in 2913 ms (meta=53636ms read=9721ms hash=250ms unpack=4293ms chunk=299ms semantic=24ms embed=1413ms minhash=900ms keywords=1198ms)
+[infer] version_stacks 358 ms (20038 edges, 20038 stacks)
+[infer] explicit 189 ms (40008 edges)
+[infer] temporal 460 ms (193372 edges)
+[infer] semantic 824 ms (139749 edges)
+[engine] infer_all 1877 ms (393167 edges, 20038 stacks)
+[engine] dbscan 643 ms (19 islands)
+[engine] layout_files 18 ms
+[engine] boundaries 0 ms
+[store] files 159 ms
+[store] features 169 ms
+[store] stacks 27 ms
+[store] edges 386 ms
+[store] islands 0 ms
+[store] commit 362 ms
+[engine] store.replace_graph 1420 ms
+[scan] build graph in 4281 ms
+{
+  "files": 100020,
+  "islands": 19,
+  "stacks": 20038,
+  "edges": 393167,
+  "duration_ms": 7207,
+  "bytes_read": 166799513,
+  "unpacked_files": 36674,
+  "errors": 0
+}
