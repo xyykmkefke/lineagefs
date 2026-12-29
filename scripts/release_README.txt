@@ -1,19 +1,20 @@
-LineageFS v1.0.0 release bundle
+LineageFS v1.1.0 release bundle
 ================================
 
 Contents
 --------
-- lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore)
-- lighttable-web-dist/      Built WebGPU optical light table (served by daemon)
+- lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore; includes topology import API and watcher suppression)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.0 UI)
 - demo_data/                120-file, 4-island demo corpus
-- demo.db                   Demo SQLite WAL database (optional; daemon can rescan)
-- lineagefs-desktop.exe     Tauri v2 desktop shell (release build, 8.5MB)
-- LineageFS_0.1.0_x64-setup.exe  NSIS installer (5.0MB; bundles daemon, demo_data, web dist)
-- LineageFS_0.1.0_x64_en-US.msi  MSI installer (7.1MB; bundles daemon, demo_data, web dist)
+- demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 430 edges; daemon can rescan)
+- lineagefs-desktop.exe     Tauri v2 desktop shell (release build)
+- LineageFS_0.1.0_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
+- LineageFS_0.1.0_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
 - LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
 - SHA256SUMS.txt            SHA-256 checksums
 - LICENSE                   MIT license
-- CHANGELOG.md              v1.0.0 changelog
+- CHANGELOG.md              v1.1.0 changelog
+- docs/                     Chinese reports (including second-phase plan and acceptance report)
 
 Quick start
 -----------
@@ -25,6 +26,15 @@ Quick start
    lineagefs-desktop.exe
    The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
 
+v1.1.0 highlights
+-----------------
+- Archive: full moves detail, 6-item summary, extension distribution, copy path/summary, restore confirmation bar, status filters (all/restorable/restored).
+- Search: 7 kind filter chips, result count/highlight, Up/Down/Enter/Esc keyboard navigation, "/" focus.
+- Shortcut help overlay: press "?" or use the sidebar button; 10 shortcuts; Esc closes.
+- Topology import: POST /api/import/topology (direct topology or {topology} wrapper, 64MB body limit); Web dialog with file picker, preview, warnings, invalid-JSON error, confirm import, refresh + fitAll.
+- Stability: archive/restore suppresses watcher events around the store operation (2.5s window + per-path filter), keeping 120/4/24/430 and stack IDs 1..24 stable; incremental stack rebuild now persists version-evolution edge changes to the store.
+- Quality: cargo check --workspace 0 warnings; scripts/check.sh one-shot checks; E2E 42/42; core 24 / store 3 / daemon 5 / gpu 4 / bridge 3 tests.
+
 Notes
 -----
 - Loopback only (127.0.0.1); no cloud calls.
@@ -33,8 +43,10 @@ Notes
 - Watcher: cold first create 10.9-12.5ms, hot create 10.3ms / modify 0.11-0.15ms / delete 1.1-2.2ms; all <50ms.
 - 100k cold scan: optimized best 7.21s (consecutive 7.2-7.6s), under the 8s target; Desktop first run was 109.3s and Defender can still push analyze up to 59s in some runs. See the top-level acceptance report.
 - Browser 100k view (real 100,020-file graph, Edge WebGPU BC7 4096²): 2.65s load, 112fps fit-all, 149fps focused, 20MB VRAM.
-- Archive history: top-bar 归档历史 lists transactions and restores committed archives; /api/archive/history.
+- Archive history: top-bar 归档历史 lists transactions, supports status filters, full detail, restore confirmation and restore; /api/archive/history.
 - Desktop startup failure error page: if 127.0.0.1:47820 is not reachable within 3.6s the shell shows a Chinese diagnostic page (screenshots/18-tauri-error-page.png).
 - MSI installer verified: silent per-user install (ALLUSERS=2 MSIINSTALLPERUSER=1 for non-admin shells), installed app starts its bundled daemon and loads the light table (screenshots/19-msi-installed-window.png).
 - /api/meta?compact=1 omits the edge list and returns edge_count (35.7MB vs 114.6MB for the real 100k graph).
 - --no-diff (with --no-watch) serves an existing DB snapshot without diffing roots on startup.
+- Deferred in v1.1.0: 500k synthetic stress test, WebGPU viewport culling/LOD, full security/accessibility audit, Tauri close-reclaims-daemon verification.
+- GitHub Actions was blocked by account billing during this release; assets were built locally and uploaded via GitHub API.

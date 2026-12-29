@@ -2,6 +2,48 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.0 — 2026-12-30
+
+### Added
+
+- 归档体验：归档事务详情展开完整 `moves`（原路径 → 归档路径、文件 ID、移动时间）、6 项摘要、扩展名分布、复制路径/事务摘要；还原确认条（取消/确认）；状态筛选（全部 / 可还原 / 已还原）。
+- 搜索体验：7 个 kind 筛选 chips（全部/文档/表格/演示/PDF/代码/文本/图片/数据/其他按 FileKind 归并）、结果计数与匹配高亮、↑/↓/Enter/Esc 键盘导航、`/` 聚焦搜索。
+- 快捷键帮助浮层：`?` 或侧栏按钮打开，列出 10 条快捷键，Esc 关闭。
+- 拓扑导入闭环：store `validate_topology` / `import_topology` 与 `ImportSummary`；daemon `POST /api/import/topology`（支持直接拓扑或 `{topology}` 包装，64MB body 限制）；Web 导入对话框（文件选择、6 项预览、警告、取消、无效 JSON 错误、确认导入、刷新 + fitAll）。
+- 一键检查脚本 `scripts/check.sh`：`cargo check --workspace`、core/store/daemon/gpu/bridge 测试、accuracy 门、Web build、daemon 可达时运行 E2E。
+- 第二阶段中文文档：`docs/LineageFS-第二阶段15小时自主工作计划.md`、`docs/LineageFS-第二阶段验收报告.md`；截图 20–24（归档详情、还原确认、搜索筛选、快捷键帮助、导入预览）。
+- store/daemon 测试：`topology_import_roundtrip_and_validation`、`import_topology_replaces_graph_and_validates` 等，store 3 项 / daemon 5 项通过。
+
+### Changed
+
+- E2E 从 19 项扩至 42 项：搜索筛选/键盘、快捷键帮助、导出拓扑、导入预览/取消/非法 JSON、归档详情/取消/确认还原/筛选、无页面错误。
+- 发布产物刷新：新 release daemon 含拓扑导入与 watcher 抑制；Web dist 含第二阶段 UI；重建 Tauri 桌面壳、NSIS/MSI 安装包、便携 zip 与 `SHA256SUMS.txt`；发布 `v1.1.0`。
+- README 更新第二阶段功能、API、验收记录、已知限制与迭代记录；release README/CHANGELOG 同步。
+
+### Fixed
+
+- 归档/还原后图漂移：归档/还原在 store 物理移动前注册 2.5 秒 `__all__` watcher 抑制窗口，并按 `original_path` / `archived_path` 精确过滤；修复 watcher 在 HTTP handler 注册抑制前处理事件导致边与栈 ID 漂移的问题。复测归档/还原后 `120 / 4 / 24 / 429`（临时副本）与 release demo `120 / 4 / 24 / 430`、栈 ID 1..24 不变。
+- 增量栈重建未持久化版本演化边：`apply_changes` 现在同步删除/插入 `StackChanges` 的 `removed_edge_ids` / `added_edges`，避免 watcher 增量更新后重启/reload 丢失版本边。
+- 编译警告清零：清理 core/bench-corpus/store/daemon 的未使用 import、未使用 mut/变量、未使用字段与未使用依赖；`cargo check --workspace` 0 warning。
+
+### Tests
+
+- `cargo check --workspace`：0 warning。
+- `cargo test -p lineagefs-core -p lineagefs-store --lib`：core 24 / store 3 通过。
+- `cargo test -p lineagefs-daemon --tests`：5 项通过。
+- `cargo test -p lineagefs-gpu --lib`：4 项通过。
+- `cargo test -p lineagefs-bridge --test bridge_ws`：3 项通过。
+- `cargo run -q -p bench-corpus -- accuracy --json`：5/5 通过。
+- `npm run e2e`：42/42 通过（release demo 47820；WebGPU 165fps / 20MB；结束状态 120/4/24/430）。
+- 拓扑导入临时 daemon 实测：120 文件 / 4 岛屿 / 24 栈 / 425 边。
+- 发布校验：`release/SHA256SUMS.txt` 全部通过 `sha256sum -c`。
+
+### Known limitations / deferred
+
+- 500k 合成压力测试、WebGPU 视口裁剪/实例 LOD 未执行。
+- 完整安全/无障碍审计、Tauri 关于/版本/关闭回收 daemon 专项验证顺延。
+- GitHub Actions 仍受账户账单/额度阻塞；本次 `v1.1.0` 发布资产通过本地构建 + GitHub API 手动上传。
+
 ## v1.0.0 — 2026-12-29
 
 ### Added
