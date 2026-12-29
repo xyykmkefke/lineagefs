@@ -30,6 +30,9 @@ jobs:
       - name: Build release daemon
         run: cargo build --release -p lineagefs-daemon
 
+      - name: Generate demo data for Tauri bundle
+        run: cargo run -q -p bench-corpus -- demo --out demo_data
+
       - name: Build Tauri NSIS bundle
         working-directory: packages/shell-desktop/src-tauri
         run: npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis
@@ -60,7 +63,6 @@ jobs:
             dist-release/lineagefs-desktop.exe
             dist-release/lighttable-web-dist.zip
             dist-release/demo_data.zip
-            dist-release/demo.db
             dist-release/SHA256SUMS.txt
             dist-release/README.txt
             dist-release/LICENSE
