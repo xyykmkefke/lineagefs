@@ -1,0 +1,64 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lineagefs-core",
+    "crates/lineagefs-store",
+    "crates/lineagefs-daemon",
+    "crates/lineagefs-gpu",
+    "crates/lineagefs-bridge",
+    "tests/bench_corpus",
+]
+exclude = ["packages/shell-desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["LineageFS"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+regex = "1"
+rayon = "1.12"
+parking_lot = "0.13"
+blake3 = "1.8"
+fastcdc = "5.0"
+zip = { version = "2.2.2", default-features = false, features = ["deflate"] }
+flate2 = "1.2"
+lopdf = { version = "0.48", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+sha2 = "0.11"
+hex = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+clap = { version = "4.6", features = ["derive"] }
+tempfile = "3"
+rand = "0.8"
+base64 = "0.23"
+uuid = { version = "1", features = ["v4"] }
+crossbeam-channel = "0.5"
+ignore = "0.4"
+notify = "9.0"
+rusqlite = { version = "0.44", features = ["bundled"] }
+tokio = { version = "1.55", features = ["full"] }
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["fs", "cors", "compression-gzip"] }
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+wgpu = "31.0.1"
+pollster = "0.4"
+texture-compressor = { version = "0.2.4", default-features = false, features = ["std", "parallel"] }
+png = "0.17"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+[profile.bench]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

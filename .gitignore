@@ -1,0 +1,41 @@
+# Rust build output
+/target/
+**/target/
+
+# Node dependencies
+node_modules/
+
+# Local package metadata / logs
+*.log
+!benchmarks/*.log
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Generated web / shell artifacts
+packages/lighttable-web/dist/
+packages/shell-desktop/ui/
+packages/shell-desktop/dist/
+packages/shell-desktop/src-tauri/gen/
+packages/shell-desktop/src-tauri/target/
+
+# Test outputs and generated corpora
+tests/bench_corpus/out/
+tests/e2e_out/
+tests/regression_out/
+tests/fixtures/generated/
+demo_data/
+*.db
+*.db-wal
+*.db-shm
+shot-*.png
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+.workbuddy-ai/
