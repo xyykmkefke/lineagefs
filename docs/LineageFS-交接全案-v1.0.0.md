@@ -345,6 +345,7 @@ flowchart LR
 - [x] 100k GPU headless（GPU 0.140ms/帧、CPU 0.918ms、VRAM 80MB）；浏览器真实 100k 图 112fps / 20MB、合成 100k 图 135fps / 20MB（截图 12–15）
 - [x] Tauri `cargo check` + `cargo build` + `tauri build --bundles nsis` + 安装版启动 + 窗口截图
 - [x] release 产物与 SHA256SUMS（约 38MB，139 条；含 daemon、release 桌面壳、NSIS/MSI 安装包、便携 zip）
+- [x] 标准 git 仓库：`lineagefs/` 独立仓库、私有远端 `xyykmkefke/lineagefs`、`main` 分支、`v1.0.0` 标签
 
 ## 14. 复现命令速查
 
@@ -375,3 +376,14 @@ cd packages/lighttable-web && npm install && npm run build
 cd packages/shell-desktop/src-tauri && cargo check
 npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis
 ```
+
+
+## 15. 仓库与版本控制
+
+- 仓库位置：`lineagefs/`（工作区子目录即 git 仓库根；顶层报告、截图与 `release/` 保留在仓库外）。
+- 远端：`origin` → `https://github.com/xyykmkefke/lineagefs.git`（private，默认分支 `main`）。
+- 标签：`v1.0.0`（annotated tag，指向最新 `main`）。
+- 仓库结构：Rust workspace（5 crates + bench-corpus）、Web 看片台、Tauri 桌面壳、`docs/` 五份报告副本、`benchmarks/`、`.github/workflows/`、`scripts/package_release.py`、README/CHANGELOG/LICENSE/.gitignore/.gitattributes/.editorconfig。
+- 提交历史：12 个按模块拆分的提交（workspace 初始化 → core → store → gpu → bridge → daemon → web → desktop → bench → ci → docs → release 脚本同步）。
+- 入库文件：85 个；`target/`、`node_modules/`、`dist/`、`demo_data/`、`*.db`、日志（除 `benchmarks/*.log`）等已忽略。
+- 发布目录 `release/` 由 `python scripts/package_release.py` 生成，脚本已改为相对路径定位并同步 LICENSE/CHANGELOG/docs，`SHA256SUMS.txt` 139 条校验通过。
