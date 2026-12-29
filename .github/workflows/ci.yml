@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check workspace
+        run: cargo check --workspace
+      - name: Core and store tests
+        run: cargo test -p lineagefs-core -p lineagefs-store --lib
+      - name: Daemon incremental, watcher and API tests
+        run: cargo test -p lineagefs-daemon --tests
+      - name: Bridge integration tests
+        run: cargo test -p lineagefs-bridge --test bridge_ws
+      - name: GPU headless tests
+        run: cargo test -p lineagefs-gpu --lib
+      - name: Version-stack accuracy gate
+        run: cargo run -q -p bench-corpus -- accuracy --json
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/lighttable-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/lighttable-web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  tauri-check:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux webview deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build web dist
+        working-directory: packages/lighttable-web
+        run: |
+          npm ci
+          npm run build
+      - name: Check Tauri shell
+        working-directory: packages/shell-desktop/src-tauri
+        run: cargo check

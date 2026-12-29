@@ -1,0 +1,25 @@
+name: bench-100k
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release daemon and corpus generator
+        run: cargo build --release -p lineagefs-daemon -p bench-corpus
+      - name: Generate 100k corpus
+        run: ./target/release/bench-corpus generate --out bench_100k --count 100000 --json
+      - name: Scan 100k corpus
+        run: ./target/release/lineagefs-daemon scan --root bench_100k --db bench_100k.db --json | tee benchmarks/ci-100k-scan.json
+      - name: Upload benchmark artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 100k-scan
+          path: |
+            benchmarks/ci-100k-scan.json
+            bench_100k.db
