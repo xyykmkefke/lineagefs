@@ -166,8 +166,15 @@ pub fn canonical_display_path(path: &Path) -> String {
             }
         }
         let joined = parts.join("/");
-        let out = if sep == '\\' { joined.replace('/', "\\") } else { joined };
-        return if replaced.starts_with("//") && !out.starts_with("//") {
+        let unc = replaced.starts_with("//");
+        let out = if sep == '\\' {
+            joined.replace('/', "\\")
+        } else if replaced.starts_with('/') && !unc {
+            format!("/{joined}")
+        } else {
+            joined
+        };
+        return if unc && !out.starts_with("//") {
             format!("//{out}")
         } else {
             out
@@ -229,6 +236,15 @@ pub fn collect_files_pruned(root: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use crate::container::{build_minimal_docx, build_minimal_pdf, build_minimal_xlsx};
+
+    #[test]
+    fn canonical_display_path_preserves_unix_root() {
+        #[cfg(unix)]
+        {
+            assert_eq!(canonical_display_path(Path::new("/tmp/demo/note.txt")), "/tmp/demo/note.txt");
+            assert_eq!(canonical_display_path(Path::new("//server/share/note.txt")), "//server/share/note.txt");
+        }
+    }
 
     #[test]
     fn analyze_docx_extracts_text_and_chunks() {
