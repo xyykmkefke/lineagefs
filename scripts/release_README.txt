@@ -1,0 +1,40 @@
+LineageFS v1.0.0 release bundle
+================================
+
+Contents
+--------
+- lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon)
+- demo_data/                120-file, 4-island demo corpus
+- demo.db                   Demo SQLite WAL database (optional; daemon can rescan)
+- lineagefs-desktop.exe     Tauri v2 desktop shell (release build, 8.5MB)
+- LineageFS_0.1.0_x64-setup.exe  NSIS installer (5.0MB; bundles daemon, demo_data, web dist)
+- LineageFS_0.1.0_x64_en-US.msi  MSI installer (7.1MB; bundles daemon, demo_data, web dist)
+- LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
+- SHA256SUMS.txt            SHA-256 checksums
+- LICENSE                   MIT license
+- CHANGELOG.md              v1.0.0 changelog
+
+Quick start
+-----------
+1. Open a terminal in this folder.
+2. Run:
+   lineagefs-daemon.exe serve --root demo_data --db demo.db --bind 127.0.0.1:47820 --web-dist lighttable-web-dist
+3. Open http://127.0.0.1:47820/ in Edge/Chrome (WebGPU recommended; Canvas2D fallback works).
+4. Optional desktop shell:
+   lineagefs-desktop.exe
+   The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
+
+Notes
+-----
+- Loopback only (127.0.0.1); no cloud calls.
+- Scanning/watching/preview never modifies original files.
+- Archive is explicit: old versions move to .lineage_archive/ with a rollback transaction log.
+- Watcher: cold first create 10.9-12.5ms, hot create 10.3ms / modify 0.11-0.15ms / delete 1.1-2.2ms; all <50ms.
+- 100k cold scan: optimized best 7.21s (consecutive 7.2-7.6s), under the 8s target; Desktop first run was 109.3s and Defender can still push analyze up to 59s in some runs. See the top-level acceptance report.
+- Browser 100k view (real 100,020-file graph, Edge WebGPU BC7 4096²): 2.65s load, 112fps fit-all, 149fps focused, 20MB VRAM.
+- Archive history: top-bar 归档历史 lists transactions and restores committed archives; /api/archive/history.
+- Desktop startup failure error page: if 127.0.0.1:47820 is not reachable within 3.6s the shell shows a Chinese diagnostic page (screenshots/18-tauri-error-page.png).
+- MSI installer verified: silent per-user install (ALLUSERS=2 MSIINSTALLPERUSER=1 for non-admin shells), installed app starts its bundled daemon and loads the light table (screenshots/19-msi-installed-window.png).
+- /api/meta?compact=1 omits the edge list and returns edge_count (35.7MB vs 114.6MB for the real 100k graph).
+- --no-diff (with --no-watch) serves an existing DB snapshot without diffing roots on startup.

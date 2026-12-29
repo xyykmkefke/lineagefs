@@ -59,7 +59,7 @@ LineageFS 是一个本地优先的空间血缘文件系统：它不移动、不�
 
 - **Windows Defender 实时扫描**：100k 小文件冷扫描的 `read`/`meta` CPU 计时远高于代码本身；早期实测 121–155s，优化后最佳 7.21s（连续 7.2–7.6s）已低于 8s，但 Defender 抖动时 analyze 仍可到 59s；建议在受控环境复测。
 - **100k 浏览器渲染**：demo 120 文件 101fps / 20MB；100k 实例的浏览器帧率与 VRAM 尚未完整实测，`gpu_bench` release 结果需补录。
-- **Tauri 打包**：`cargo check`、`cargo build`、`tauri build --bundles nsis` 均已通过；NSIS 安装包已静默安装并启动验证，窗口截图见 `screenshots/17-tauri-installed-window.png`；后续可补 MSI/自动更新。
+- **Tauri 打包**：`cargo check`、`cargo build`、`tauri build --bundles nsis` / `msi` 均已通过；NSIS/MSI 安装包均已静默安装并启动验证（截图 17/19），daemon 启动失败错误页已实测（截图 18）；后续可补自动更新。
 - **Bridge 安全**：token 在 URL query 中传递，仅绑定回环；生产环境可改为首包认证或本地 IPC。
 - **跨平台**：当前主要在 Windows 验证；Linux/macOS 的路径规范化、Tauri 依赖与文件监听行为需 CI 覆盖。
 - **语义质量**：本地 hashed embedding 是轻量方案，不等价于神经 embedding；对长文档语义召回有限，但满足 100% 本地与确定性要求。

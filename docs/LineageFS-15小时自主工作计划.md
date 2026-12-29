@@ -10,7 +10,7 @@
 - 100k 语料：100020 文件 / 19 岛屿 / 20038 栈 / 393167 边；优化后最佳 7.21s，连续 7.2–7.6s；Desktop 首次 109.3s 作为环境对照。
 - 浏览器 100k：真实 100k 图 Edge WebGPU 加载 2.65s、全景 112fps / 8.9ms、聚焦 149fps / 6.7ms、VRAM 20MB；合成 100k 图 135fps / 20MB。
 - 红线状态：全部达标。100k 冷扫描最佳 7.21s；watcher 冷态首次 create 10.9–12.5ms、热态 0.11–10.3ms；Tauri NSIS 安装包与窗口视觉已确认。
-- 已交付：顶层中文报告 5 份、截图 17 张、release（约 38MB，含 NSIS/MSI 安装包/便携 zip）、CI、README；归档历史 UI 与 PdfDecomp 深链已验证。
+- 已交付：顶层中文报告 5 份、截图 19 张、release（约 38MB，含 NSIS/MSI 安装包/便携 zip）、CI、README；归档历史 UI 与 PdfDecomp 深链已验证。
 
 ## 1. 时间块与任务清单
 
@@ -86,6 +86,6 @@
 | GPU 渲染 | 60fps / ≤384MB | demo 101fps / 20MB；真实 100k 112fps / 20MB；headless 0.14ms / 80MB | 达标 |
 | 版本栈准确率 | 5/5 | 5/5 | 达标 |
 | Bridge 测试 | 认证/读写/patch/archive | 3/3 | 达标 |
-| Web UI | WebGPU + fallback + 截图 | WebGPU + fallback + 归档历史 + 17 张截图 | 达标 |
-| Tauri 壳 | 可构建/可启动 | NSIS 5.0MB + MSI 7.1MB + 安装版启动 + 错误页 + 窗口截图 17 | 达标 |
+| Web UI | WebGPU + fallback + 截图 | WebGPU + fallback + 归档历史 + 19 张截图 | 达标 |
+| Tauri 壳 | 可构建/可启动 | NSIS 5.0MB + MSI 7.1MB + NSIS/MSI 安装版启动 + 错误页实测 + 窗口截图 17/18/19 | 达标 |
 | 文档/release/CI | 完整 | 5 份报告 + release + CI | 达标 |

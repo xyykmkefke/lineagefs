@@ -8,7 +8,7 @@
 - **可运行、可演示**：Rust workspace 编译通过；demo 120 文件 4 岛屿；WebGPU 看片台、悬停光弧、检视器、QuickLook、GPU 卷帘门 Diff、右键菜单、搜索、Canvas2D fallback 均已在 Edge 实测。
 - **核心正确性**：core 24 / store 2 / gpu 4 / bridge 3 / daemon 4 测试通过；版本栈准确率门 5/5；Playwright E2E 19 项通过。
 - **红线**：全部达标。100k 冷扫描最佳 7.21s（连续 7.2–7.6s）；watcher 冷态首次 create 10.9–12.5ms、热态 0.11–10.3ms；Tauri NSIS 安装包/窗口视觉已确认。
-- **交付完整度**：源码、Web UI、Tauri 壳、Bridge、基准工具、CI、17 张截图、5 份中文报告、release（约 38MB，含 NSIS/MSI 安装包/便携 zip）均已落盘；release daemon 已冒烟。
+- **交付完整度**：源码、Web UI、Tauri 壳、Bridge、基准工具、CI、19 张截图、5 份中文报告、release（约 38MB，含 NSIS/MSI 安装包/便携 zip）均已落盘；release daemon 已冒烟。
 
 ## 2. 规格逐条对照
 
@@ -33,13 +33,13 @@
 | 右键菜单 / 搜索 / 岛屿聚焦 | ✅ | 截图 08/09/10；右键菜单 6 项；搜索 8 条结果 |
 | Canvas2D fallback | ✅ | 截图 11；`Canvas2D fallback`，23fps（fallback 非性能路径） |
 | Bridge 认证/读写/patch/归档 | ✅ | 3 个集成测试通过；坏 token 返回 unauthorized；hash_mismatch 保护 |
-| Tauri 桌面壳 | ✅ | `cargo check` + `cargo build` + `tauri build --bundles nsis/msi` 通过；NSIS 5.0MB + MSI 7.1MB；安装版 daemon 健康；错误页；窗口截图 17 |
+| Tauri 桌面壳 | ✅ | `cargo check` + `cargo build` + `tauri build --bundles nsis/msi` 通过；NSIS 5.0MB + MSI 7.1MB；NSIS/MSI 安装版 daemon 均健康；错误页实测；窗口截图 17/18/19 |
 | 100k 冷扫描 <8s | ✅ | 最佳 7.21s，连续 7.2–7.6s（collect 0.61s / analyze 2.91s / infer 1.88s / dbscan 0.64s / store 1.42s）；Desktop 首次 109.3s、Defender 抖动 68–87s 保留为环境对照 |
 | 增量 <50ms | ✅ | 冷态首次 create 10.9–12.5ms；热态 create 10.3ms / modify 0.11–0.15ms / delete 1.1–2.2ms |
 | 渲染 60fps / ≤384MB | ✅ | demo 101fps / 20MB；浏览器真实 100k 图 112fps / 20MB、合成 100k 图 135fps / 20MB；`gpu_bench` release 100k GPU 0.14ms / VRAM 80MB |
 | 归档历史 UI | ✅ | `/api/archive/history` + 面板；归档→还原实测通过；截图 16 |
 | 100% 本地 / 无云端 | ✅ | 无网络请求；回环绑定；本地 hashed embedding |
-| 顶层中文报告/截图/release/CI | ✅ | 5 份中文报告、17 张截图、release（约 38MB，含 NSIS/MSI 安装包/便携 zip）、CI 已产出 |
+| 顶层中文报告/截图/release/CI | ✅ | 5 份中文报告、19 张截图、release（约 38MB，含 NSIS/MSI 安装包/便携 zip）、CI 通过、release workflow 已配置 |
 
 ## 3. 复查发现与已修复问题
 
@@ -61,7 +61,7 @@
 - **100k 冷扫描**：已达标（最佳 7.21s，连续 7.2–7.6s）；Defender 抖动时 analyze 可到 59s，建议受控环境复测。
 - **增量 create**：最终复测冷态 10.9–12.5ms、热态 10.3ms，已达标；早期 81ms 为旧构建/Defender 抖动。
 - **100k 浏览器渲染**：真实 100k 图已实测 112fps / 20MB（加载 2.65s），合成 100k 图 135fps / 20MB；`compact=1` 将 meta 从 114.6MB 降到 35.7MB；更大规模可加视口裁剪/分块上传。
-- **Tauri 打包**：NSIS 安装包与窗口视觉已确认；可补 MSI、自动更新与 daemon 启动失败错误页。
+- **Tauri 打包**：NSIS/MSI 安装包、安装版启动、窗口视觉与 daemon 启动失败错误页均已确认；可补自动更新、归档事务 diff 预览与拓扑 JSON 导入 UI。
 - **测试覆盖**：daemon 增量/watcher、GPU 100k、Tauri 启动尚无自动化测试；CI 目前覆盖 core/store/bridge/gpu/accuracy/web build。
 - **安全**：Bridge token 在 URL query；仅回环，但建议后续改为首包认证或命名管道。
 

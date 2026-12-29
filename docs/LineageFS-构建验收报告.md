@@ -18,7 +18,7 @@
 | 零侵入 | ✅ demo_data 120 文件 SHA-256 变更 0 |
 | Bridge | ✅ 认证/读写/patch/归档/还原/事件 |
 | 自动化测试 | ✅ core 24 / store 2 / gpu 4 / bridge 3 / daemon 4（增量 create-modify-delete、watcher leading-edge、compact meta、archive history）；`npm run e2e` 19 项通过 |
-| Tauri 桌面壳 | ✅ `cargo check` + `cargo build` + `tauri build --bundles nsis` / `msi` 通过；NSIS 5.0MB + MSI 7.1MB；NSIS 已静默安装并启动，安装版 daemon 健康（120/4/24/436）；窗口截图 `screenshots/17-tauri-installed-window.png`；含 daemon 启动失败错误页 |
+| Tauri 桌面壳 | ✅ `cargo check` + `cargo build` + `tauri build --bundles nsis` / `msi` 通过；NSIS 5.0MB + MSI 7.1MB；NSIS 已静默安装并启动（120/4/24/436，截图 17）；MSI 已静默安装并启动（120/4/24/435，WebGPU 82fps/20MB，截图 19）；daemon 启动失败错误页已实测并修复断词（截图 18） |
 | 100k 冷扫描 <8s | ✅ 已达标：优化后最佳 7.21s（连续 7.2–7.6s；collect 0.61s / analyze 2.91s / infer 1.88s / dbscan 0.64s / store 1.42s）；Desktop 首次 109.3s，Defender 下 analyze 仍有 2.9–59s 波动 |
 | watcher 增量 <50ms | ✅ 冷态首次 create 10.9–12.5ms；热态 create 10.3ms / modify 0.11–0.15ms / delete 1.1–2.2ms；全部 <50ms（早期 81ms 为 Defender 抖动/旧构建） |
 | 质心 0px | ✅ 新增 500 文件后既有 4 岛屿 max_shift_px=0 |
@@ -249,7 +249,9 @@ Finished 1 bundle at:
 - 桌面窗口截图 `screenshots/17-tauri-installed-window.png`：窗口标题 `LineageFS · Optical Light Table`，WebGPU 看片台显示 120 文件 / 4 岛屿 / 24 版本栈 / 436 血缘边。
 - 同时产出 `release/LineageFS-portable-win64.zip`（约 6.9MB，含桌面壳、daemon、demo_data、web dist 与 README）。
 - MSI：`npx --yes @tauri-apps/cli@2.13.1 build --bundles msi` 产出 `LineageFS_0.1.0_x64_en-US.msi`（7.09MB）。
-- daemon 启动失败错误页：桌面壳等待 3.6s 后探测 127.0.0.1:47820；若未监听，在主窗口注入中文错误页，提示检查 `lineagefs-daemon.exe` / 环境变量 / 手动命令。
+- daemon 启动失败错误页：桌面壳等待 3.6s 后探测 127.0.0.1:47820；若未监听，在主窗口注入中文错误页，提示检查 `lineagefs-daemon.exe` / 环境变量 / 手动命令；已用无 daemon 临时目录实测（`screenshots/18-tauri-error-page.png`），并修复 `word-break: break-all` 截断 token 的问题。
+- MSI 安装实测：非管理员 shell 使用 `ALLUSERS=2 MSIINSTALLPERUSER=1` 静默安装成功，安装版桌面壳自动拉起 daemon（120 文件 / 4 岛屿 / 24 栈 / 435 边），WebGPU 82fps / 20MB，窗口截图 `screenshots/19-msi-installed-window.png`。
+- 发布脚本：同步 NSIS/MSI/README、重建便携 zip（126 项）并生成 139 条校验；新增 `release.yml`（tag 触发 Windows 构建与 GitHub Release）。
 
 ### 2.12 归档历史 UI / PdfDecomp 深链
 

@@ -289,7 +289,7 @@ flowchart LR
 - `main.rs`：启动时探测 127.0.0.1:47820；未监听则解析 daemon 可执行文件、root、db、web-dist 并 spawn；窗口销毁时 kill 子进程。
 - 路径解析：环境变量优先；否则从当前 exe/cwd 向上查找 `target/release|debug/lineagefs-daemon.exe`、`demo_data`、`packages/lighttable-web/dist`；最后回退 `~/LineageFS` 与资源目录。
 - 图标：`icons/32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.ico`。
-- 状态：`cargo check`、`cargo build`、`tauri build --bundles nsis` 通过；NSIS 5.0MB + MSI 7.1MB 已产出；NSIS 已静默安装并启动，安装版 daemon 自动拉起（120/4/24/436），窗口截图 `screenshots/17-tauri-installed-window.png`；另产出 `release/LineageFS-portable-win64.zip`；含 daemon 启动失败错误页。
+- 状态：`cargo check`、`cargo build`、`tauri build --bundles nsis` / `msi` 通过；NSIS 5.0MB + MSI 7.1MB 已产出；NSIS 已静默安装并启动（120/4/24/436，截图 17）；MSI 已静默安装并启动（120/4/24/435，WebGPU 82fps/20MB，截图 19）；daemon 启动失败错误页已实测（截图 18）；另产出 `release/LineageFS-portable-win64.zip`（126 项）。
 
 ## 11. 基准与验收
 
@@ -311,7 +311,7 @@ flowchart LR
 | 100k GPU | release `gpu_bench`：GPU 0.140ms/帧、CPU 0.918ms、p95 1.07ms、VRAM 80MB（1920×1080，RTX 4060 Vulkan，BC7） |
 | 100k 浏览器 | 真实 100k 图（100,020 文件/19 岛屿/20,038 栈/393,167 边）Edge WebGPU BC7 4096²：加载 2.65s、全景 112fps/8.9ms、聚焦 149fps/6.7ms、VRAM 20MB；合成 100k 图 135fps/20MB；截图 12–15 |
 | 归档历史 UI | `GET /api/archive/history` + 顶栏“归档历史”面板；归档→还原实测通过；截图 16 |
-| Tauri 安装包 | NSIS 5.0MB + MSI 7.1MB；NSIS 安装 + 启动冒烟通过；错误页；截图 17；便携 zip 6.9MB |
+| Tauri 安装包 | NSIS 5.0MB + MSI 7.1MB；NSIS/MSI 均安装 + 启动通过；错误页实测；截图 17/18/19；便携 zip 6.9MB |
 
 ### 11.2 未达红线
 
@@ -322,7 +322,7 @@ flowchart LR
 1. **Windows Defender / 小文件 I/O**：优化后 7.21s 达标，但 Defender 抖动时 analyze 仍可到 59s；验收时建议受控环境复测。
 2. **增量 create 延迟**：最终复测冷态 10.9–12.5ms、热态 10.3ms，已达标；后续可继续合并事务以支持更大图谱。
 3. **100k 浏览器渲染**：合成 100k 图已实测 135fps / 20MB；真实 100k 扫描语料（393k 边）已通过 `compact=1` 省略边列表，浏览器加载复测见验收报告。后续可加视口裁剪/分块上传/实例 LOD 以支持更大规模。
-4. **Tauri 打包**：NSIS 安装包、安装版启动与窗口视觉已确认；后续可补 MSI、自动更新与 daemon 启动失败错误页。
+4. **Tauri 打包**：NSIS/MSI 安装包、安装版启动、窗口视觉、daemon 启动失败错误页均已确认；后续可补自动更新/版本检查、归档事务 diff 预览与拓扑 JSON 导入 UI。
 5. **Bridge 安全**：token 在 URL query；仅回环，建议后续改首包认证/本地 IPC。
 6. **跨平台**：Windows 验证为主；Linux/macOS 需 CI 覆盖路径规范化、Tauri 依赖与 watcher。
 7. **语义质量**：本地 hashed embedding 轻量、确定性、无网络；长文档语义召回有限。
@@ -343,7 +343,7 @@ flowchart LR
 - [x] watcher <50ms（冷态首次 create 10.9–12.5ms；热态 create 10.3ms / modify 0.11–0.15ms / delete 1.1–2.2ms）
 - [x] 质心 0px 最终复测（500 文件新增后既有 4 岛屿 0.0px）
 - [x] 100k GPU headless（GPU 0.140ms/帧、CPU 0.918ms、VRAM 80MB）；浏览器真实 100k 图 112fps / 20MB、合成 100k 图 135fps / 20MB（截图 12–15）
-- [x] Tauri `cargo check` + `cargo build` + `tauri build --bundles nsis` + 安装版启动 + 窗口截图
+- [x] Tauri `cargo check` + `cargo build` + `tauri build --bundles nsis/msi` + 安装版启动 + 错误页实测 + 窗口截图 17/18/19
 - [x] release 产物与 SHA256SUMS（约 38MB，139 条；含 daemon、release 桌面壳、NSIS/MSI 安装包、便携 zip）
 - [x] 标准 git 仓库：`lineagefs/` 独立仓库、私有远端 `xyykmkefke/lineagefs`、`main` 分支、`v1.0.0` 标签
 
