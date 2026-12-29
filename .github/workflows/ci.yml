@@ -42,7 +42,6 @@ jobs:
 
   tauri-check:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -55,6 +54,11 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Stage placeholder bundle resources for Linux check
+        working-directory: packages/shell-desktop/src-tauri
+        run: |
+          mkdir -p ../../../target/release ../../../demo_data
+          touch ../../../target/release/lineagefs-daemon.exe ../../../demo_data/placeholder.txt
       - name: Check Tauri shell
         working-directory: packages/shell-desktop/src-tauri
         run: cargo check
