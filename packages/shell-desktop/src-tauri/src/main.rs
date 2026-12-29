@@ -1,0 +1,214 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tauri::Manager;
+
+const DEFAULT_PORT: u16 = 47820;
+
+struct DaemonState(Mutex<Option<Child>>);
+
+fn main() {
+    tauri::Builder::default()
+        .manage(DaemonState(Mutex::new(None)))
+        .setup(|app| {
+            let child = start_daemon(app.handle());
+            *app.state::<DaemonState>().0.lock().unwrap() = child;
+            let handle = app.handle().clone();
+            let port = std::env::var("LINEAGEFS_PORT")
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(DEFAULT_PORT);
+            std::thread::spawn(move || {
+                for _ in 0..24 {
+                    std::thread::sleep(Duration::from_millis(150));
+                    if port_open(port) {
+                        return;
+                    }
+                }
+                if let Some(window) = handle.get_webview_window("main") {
+                    let html = format!(
+                        "<!doctype html><meta charset=utf-8><title>LineageFS · daemon 未启动</title>                         <body style=\"font-family:system-ui;background:#0b0f17;color:#e5e7eb;padding:48px;line-height:1.6\">                         <h1 style=\"color:#f59e0b\">LineageFS daemon 未能启动</h1>                         <p>桌面壳已尝试启动本机 daemon，但 127.0.0.1:{port} 在 3.6 秒内没有响应。</p>                         <p>请检查：<code>lineagefs-daemon.exe</code> 是否与桌面壳在同一目录，或设置环境变量 <code>LINEAGEFS_DAEMON_BIN</code> / <code>LINEAGEFS_ROOT</code> / <code>LINEAGEFS_DB</code>。</p>                         <p>也可以在终端手动运行：<code>lineagefs-daemon.exe serve --root demo_data --db demo.db --bind 127.0.0.1:{port} --web-dist lighttable-web-dist</code>，然后按 Ctrl+R 重试。</p>                         <p style=\"color:#94a3b8\">LineageFS · local-first spatial lineage file system</p></body>"
+                    );
+                    let js = format!(
+                        "document.open(); document.write({}); document.close();",
+                        serde_json::to_string(&html).unwrap_or_else(|_| "''".to_string())
+                    );
+                    let _ = window.eval(&js);
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                if let Some(state) = window.try_state::<DaemonState>() {
+                    if let Ok(mut guard) = state.0.lock() {
+                        if let Some(mut child) = guard.take() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                    }
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running LineageFS desktop shell");
+}
+
+fn port_open(port: u16) -> bool {
+    TcpStream::connect_timeout(
+        &format!("127.0.0.1:{port}").parse().unwrap(),
+        Duration::from_millis(180),
+    )
+    .is_ok()
+}
+
+fn start_daemon(app: &tauri::AppHandle) -> Option<Child> {
+    let port = std::env::var("LINEAGEFS_PORT")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(DEFAULT_PORT);
+    if port_open(port) {
+        return None;
+    }
+
+    let daemon = resolve_daemon_bin()?;
+    let root = resolve_root(app);
+    let db = resolve_db_path(app);
+    let web_dist = resolve_web_dist(app);
+    let _ = std::fs::create_dir_all(&root);
+    if let Some(parent) = db.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    let mut cmd = Command::new(&daemon);
+    cmd.arg("serve")
+        .arg("--root")
+        .arg(&root)
+        .arg("--db")
+        .arg(&db)
+        .arg("--bind")
+        .arg(format!("127.0.0.1:{port}"));
+    if let Some(dist) = web_dist {
+        cmd.arg("--web-dist").arg(dist);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    match cmd.spawn() {
+        Ok(child) => Some(child),
+        Err(err) => {
+            eprintln!("[lineagefs-desktop] failed to start daemon: {err}");
+            None
+        }
+    }
+}
+
+fn resolve_daemon_bin() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("LINEAGEFS_DAEMON_BIN") {
+        let path = PathBuf::from(p);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+    let exe_name = if cfg!(windows) {
+        "lineagefs-daemon.exe"
+    } else {
+        "lineagefs-daemon"
+    };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(exe_name));
+            candidates.push(dir.join("bin").join(exe_name));
+            candidates.push(dir.join("resources").join(exe_name));
+            for ancestor in dir.ancestors().take(6) {
+                candidates.push(ancestor.join("target").join("release").join(exe_name));
+                candidates.push(ancestor.join("target").join("debug").join(exe_name));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for ancestor in cwd.ancestors().take(6) {
+            candidates.push(ancestor.join("target").join("release").join(exe_name));
+            candidates.push(ancestor.join("target").join("debug").join(exe_name));
+        }
+    }
+    candidates.into_iter().find(|p| p.exists())
+}
+
+fn resolve_root(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(root) = std::env::var("LINEAGEFS_ROOT") {
+        return PathBuf::from(root);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for ancestor in cwd.ancestors().take(6) {
+            let demo = ancestor.join("demo_data");
+            if demo.is_dir() {
+                return demo;
+            }
+        }
+    }
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let demo = resource_dir.join("demo_data");
+        if demo.is_dir() {
+            return demo;
+        }
+    }
+    let home = app
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+    home.join("LineageFS")
+}
+
+fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(db) = std::env::var("LINEAGEFS_DB") {
+        return PathBuf::from(db);
+    }
+    if let Ok(dir) = app.path().app_data_dir() {
+        return dir.join("lineagefs.db");
+    }
+    PathBuf::from("lineagefs.db")
+}
+
+fn resolve_web_dist(app: &tauri::AppHandle) -> Option<PathBuf> {
+    if let Ok(dist) = std::env::var("LINEAGEFS_WEB_DIST") {
+        let path = PathBuf::from(dist);
+        if path.join("index.html").exists() {
+            return Some(path);
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for ancestor in cwd.ancestors().take(6) {
+            let candidate = ancestor.join("packages").join("lighttable-web").join("dist");
+            if candidate.join("index.html").exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        for candidate in [
+            resource_dir.join("lighttable-web-dist"),
+            resource_dir.join("dist"),
+            resource_dir.join("_up_").join("_up_").join("lighttable-web").join("dist"),
+        ] {
+            if candidate.join("index.html").exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+#[allow(dead_code)]
+fn _assert_path(_p: &Path) {}
