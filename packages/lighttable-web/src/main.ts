@@ -6,6 +6,7 @@ import {
   getLineage,
   getMeta,
   getPdfDecompUrl,
+  importTopology,
   postJson,
   restoreArchive,
   type ArchiveTransaction,
@@ -329,6 +330,30 @@ let lastMinimapUpdate = 0;
 let lastStatusUpdate = 0;
 let islandLabelEls = new Map<number, HTMLElement>();
 let cardLabelsVisible = false;
+
+type ArchiveFilter = 'all' | 'committed' | 'restored';
+let archiveTransactions: ArchiveTransaction[] = [];
+let archiveFilter: ArchiveFilter = 'all';
+let archiveDetailId: number | null = null;
+let archiveConfirmId: number | null = null;
+
+type SearchGroup = 'all' | 'document' | 'pdf' | 'table' | 'code' | 'media' | 'other';
+const SEARCH_GROUPS: { id: SearchGroup; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'document', label: '文档' },
+  { id: 'pdf', label: 'PDF' },
+  { id: 'table', label: '表格/数据' },
+  { id: 'code', label: '代码' },
+  { id: 'media', label: '图片/媒体' },
+  { id: 'other', label: '其他' },
+];
+let searchFilter: SearchGroup = 'all';
+let searchActiveIndex = -1;
+
+let importFileName = '';
+let importFileSize = 0;
+let importPayload: Record<string, unknown> | null = null;
+let importError = '';
 
 const canvas = $<HTMLCanvasElement>('gpu-canvas');
 const islandLabelsEl = $('island-labels');
@@ -1489,42 +1514,98 @@ async function archiveStack(stackId: number) {
   }
 }
 
+function archiveExtensionSummary(tx: ArchiveTransaction): string {
+  const counts = new Map<string, number>();
+  for (const m of tx.moves) {
+    const name = m.original_path.split(/[\\/]/).pop() || m.original_path;
+    const dot = name.lastIndexOf('.');
+    const ext = dot > 0 ? name.slice(dot).toLowerCase() : '无扩展名';
+    counts.set(ext, (counts.get(ext) || 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([ext, n]) => `${ext} ×${n}`).join(' · ');
+}
+
+function archiveSummaryText(tx: ArchiveTransaction): string {
+  return [
+    `LineageFS 归档事务 #${tx.id}`,
+    `状态: ${tx.status}`,
+    `类型: ${tx.kind}`,
+    `备注: ${tx.note || '无'}`,
+    `创建: ${formatTime(tx.created_at_ms)}`,
+    `还原: ${tx.restored_at_ms ? formatTime(tx.restored_at_ms) : '未还原'}`,
+    `文件数: ${tx.moves.length}`,
+    `扩展名: ${archiveExtensionSummary(tx) || '无'}`,
+    ...tx.moves.map((m) => `${m.original_path} -> ${m.archived_path}`),
+  ].join('\n');
+}
+
+async function copyText(text: string, okMessage: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(okMessage, 'ok');
+  } catch {
+    toast('复制失败：剪贴板不可用', 'warn');
+  }
+}
+
 async function openArchiveHistory() {
   const host = $('archive-history');
+  archiveDetailId = null;
+  archiveConfirmId = null;
   host.classList.remove('hidden');
-  host.innerHTML = `<div class="archive-panel"><div class="archive-head"><div><h2>归档事务历史</h2><small>显式归档 · 可还原 · 原始文件零改动</small></div><button class="archive-close" data-archive-close>关闭</button></div><div class="archive-list"><div class="archive-empty">加载归档事务…</div></div></div>`;
+  host.innerHTML = `<div class="archive-panel" role="dialog" aria-modal="true" aria-label="归档事务历史"><div class="archive-head"><div><h2>归档事务历史</h2><small>显式归档 · 可还原 · 原始文件零改动</small></div><button class="archive-close" data-archive-close>关闭</button></div><div class="archive-tools"><div class="archive-filters" id="archive-filters"></div><span class="archive-count" id="archive-count"></span></div><div class="archive-list"><div class="archive-empty">加载归档事务…</div></div></div>`;
   try {
     const res = await getArchiveHistory();
-    renderArchiveHistory(res.transactions);
+    archiveTransactions = res.transactions;
+    renderArchiveList();
   } catch (err) {
     const list = host.querySelector('.archive-list');
     if (list) list.innerHTML = `<div class="archive-empty">加载失败：${escapeHtml((err as Error).message)}</div>`;
   }
 }
 
-function renderArchiveHistory(transactions: ArchiveTransaction[]) {
+function renderArchiveList() {
   const host = $('archive-history');
   const list = host.querySelector('.archive-list');
   if (!list) return;
-  if (!transactions.length) {
+  const filtersEl = host.querySelector<HTMLElement>('#archive-filters');
+  const countEl = host.querySelector<HTMLElement>('#archive-count');
+  const counts = {
+    all: archiveTransactions.length,
+    committed: archiveTransactions.filter((t) => t.status === 'committed').length,
+    restored: archiveTransactions.filter((t) => t.status === 'restored').length,
+  };
+  if (filtersEl) {
+    filtersEl.innerHTML = (['all', 'committed', 'restored'] as ArchiveFilter[])
+      .map((id) => `<button class="archive-filter ${archiveFilter === id ? 'active' : ''}" data-archive-filter="${id}" role="tab" aria-selected="${archiveFilter === id}">${{ all: '全部', committed: '可还原', restored: '已还原' }[id]} <span>${counts[id]}</span></button>`)
+      .join('');
+  }
+  const filtered = archiveTransactions.filter((tx) => archiveFilter === 'all' || tx.status === archiveFilter);
+  if (countEl) countEl.textContent = `显示 ${filtered.length} / ${archiveTransactions.length} 条事务`;
+  if (!archiveTransactions.length) {
     list.innerHTML = `<div class="archive-empty">暂无归档事务。选中版本栈后点击“归档旧版本”，事务会记录在这里。</div>`;
     return;
   }
-  list.innerHTML = transactions
+  if (!filtered.length) {
+    list.innerHTML = `<div class="archive-empty">当前筛选下没有归档事务。<button class="archive-link" data-archive-filter="all">查看全部</button></div>`;
+    return;
+  }
+  list.innerHTML = filtered
     .map((tx) => {
       const moves = tx.moves
-        .slice(0, 6)
+        .slice(0, 3)
         .map(
           (m) =>
-            `<div class="archive-move"><span class="path" title="${escapeHtml(m.original_path)}">${escapeHtml(m.original_path.split(/[\/]/).pop() || m.original_path)}</span><span class="arrow">→</span><span class="path" title="${escapeHtml(m.archived_path)}">${escapeHtml(m.archived_path.split(/[\/]/).slice(-2).join('/'))}</span></div>`,
+            `<div class="archive-move"><span class="path" title="${escapeHtml(m.original_path)}">${escapeHtml(m.original_path.split(/[\\/]/).pop() || m.original_path)}</span><span class="arrow">→</span><span class="path" title="${escapeHtml(m.archived_path)}">${escapeHtml(m.archived_path.split(/[\\/]/).slice(-2).join('/'))}</span></div>`,
         )
         .join('');
-      const more = tx.moves.length > 6 ? `<div class="archive-move">… 另有 ${tx.moves.length - 6} 个文件</div>` : '';
-      const action =
-        tx.status === 'committed'
-          ? `<div class="archive-tx-actions"><button class="archive-restore" data-restore="${tx.id}">还原此事务</button></div>`
-          : '';
-      return `<div class="archive-tx">
+      const more = tx.moves.length > 3 ? `<div class="archive-move archive-more">… 另有 ${tx.moves.length - 3} 个文件，点击“详情”查看全部</div>` : '';
+      const detail = archiveDetailId === tx.id ? renderArchiveDetail(tx) : '';
+      const confirm = archiveConfirmId === tx.id
+        ? `<div class="archive-confirm" role="alert"><div><strong>确认还原事务 #${tx.id}？</strong><span>将把 ${tx.moves.length} 个文件从归档目录移回原路径；已归档旧版本会恢复为可见版本，操作不会自动撤销。</span></div><div class="archive-confirm-actions"><button class="archive-cancel" data-restore-cancel>取消</button><button class="archive-restore" data-restore-confirm="${tx.id}">确认还原 ${tx.moves.length} 个文件</button></div></div>`
+        : '';
+      const actions = `<div class="archive-tx-actions"><button class="archive-detail-btn" data-archive-detail="${tx.id}" aria-expanded="${archiveDetailId === tx.id}">${archiveDetailId === tx.id ? '收起详情' : '详情'}</button>${tx.status === 'committed' ? `<button class="archive-restore" data-restore="${tx.id}">还原此事务</button>` : ''}</div>`;
+      return `<div class="archive-tx" data-tx-id="${tx.id}">
         <div class="archive-tx-head">
           <span class="archive-tx-id">事务 #${tx.id}</span>
           <span class="archive-tx-status ${escapeHtml(tx.status)}">${escapeHtml(tx.status)}</span>
@@ -1532,23 +1613,127 @@ function renderArchiveHistory(transactions: ArchiveTransaction[]) {
         </div>
         <div class="archive-tx-note">${escapeHtml(tx.note || tx.kind)} · ${tx.moves.length} 个文件</div>
         <div class="archive-tx-moves">${moves}${more}</div>
-        ${action}
+        ${detail}
+        ${confirm}
+        ${actions}
       </div>`;
     })
     .join('');
 }
 
+function renderArchiveDetail(tx: ArchiveTransaction): string {
+  const moves = tx.moves
+    .map(
+      (m) => `<div class="archive-detail-move">
+        <span class="archive-detail-id">#${m.file_id}</span>
+        <div class="archive-detail-paths"><span class="orig" title="${escapeHtml(m.original_path)}">${escapeHtml(m.original_path)}</span><span class="arrow">→</span><span class="arch" title="${escapeHtml(m.archived_path)}">${escapeHtml(m.archived_path)}</span></div>
+        <span class="archive-detail-time">${formatTime(m.moved_at_ms)}</span>
+        <button class="archive-copy" data-copy-path="${escapeHtml(m.archived_path)}" title="复制归档路径">复制</button>
+      </div>`,
+    )
+    .join('');
+  return `<div class="archive-detail">
+    <div class="archive-detail-grid">
+      <div><span>类型</span><strong>${escapeHtml(tx.kind)}</strong></div>
+      <div><span>状态</span><strong>${escapeHtml(tx.status)}</strong></div>
+      <div><span>创建时间</span><strong>${formatTime(tx.created_at_ms)}</strong></div>
+      <div><span>还原时间</span><strong>${tx.restored_at_ms ? formatTime(tx.restored_at_ms) : '未还原'}</strong></div>
+      <div><span>文件数</span><strong>${tx.moves.length}</strong></div>
+      <div><span>扩展名分布</span><strong>${escapeHtml(archiveExtensionSummary(tx) || '无')}</strong></div>
+    </div>
+    <div class="archive-detail-list">${moves || '<div class="archive-empty">该事务没有文件移动记录</div>'}</div>
+    <div class="archive-detail-actions"><button class="archive-copy-summary" data-copy-summary="${tx.id}">复制事务摘要</button></div>
+  </div>`;
+}
+
 async function restoreArchiveTransaction(transactionId: number) {
-  const btn = document.querySelector<HTMLButtonElement>(`[data-restore="${transactionId}"]`);
+  const btn = document.querySelector<HTMLButtonElement>(`[data-restore-confirm="${transactionId}"]`);
   if (btn) btn.disabled = true;
   try {
     await restoreArchive(transactionId);
     toast(`已还原归档事务 #${transactionId}`, 'ok');
+    archiveConfirmId = null;
+    archiveDetailId = null;
     await reloadAll();
     await openArchiveHistory();
   } catch (err) {
     toast(`还原失败：${(err as Error).message}`, 'error');
     if (btn) btn.disabled = false;
+  }
+}
+
+function normalizeImportPayload(raw: unknown): { topology: Record<string, unknown> } | { error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'JSON 顶层必须是对象' };
+  const obj = raw as Record<string, unknown>;
+  const topology = obj.topology && typeof obj.topology === 'object' && !Array.isArray(obj.topology) ? (obj.topology as Record<string, unknown>) : obj;
+  if (topology.format !== 'lineagefs-topology/v1') return { error: `不支持的拓扑格式：${String(topology.format ?? '缺失')}` };
+  for (const key of ['nodes', 'islands', 'version_stacks', 'edges']) {
+    if (!Array.isArray(topology[key])) return { error: `缺少数组字段：${key}` };
+  }
+  if (!(topology.nodes as unknown[]).length) return { error: '拓扑没有文件节点（nodes 为空）' };
+  return { topology };
+}
+
+function renderImportDialog() {
+  const body = $('import-body');
+  if (importError) {
+    body.innerHTML = `<div class="import-error">${escapeHtml(importError)}</div><div class="import-actions"><button class="btn ghost" data-import-choose>重新选择文件</button><button class="btn ghost" data-import-close>取消</button></div>`;
+    return;
+  }
+  if (!importPayload) {
+    body.innerHTML = `<div class="import-drop"><div class="import-drop-icon">⇪</div><p>选择 LineageFS 拓扑 JSON 文件</p><small>支持 GET /api/export/topology 的导出文件，或 POST /api/export 返回的 topology 字段。</small><button class="btn accent" data-import-choose>选择拓扑 JSON</button></div>`;
+    return;
+  }
+  const nodes = importPayload.nodes as unknown[];
+  const islands = importPayload.islands as unknown[];
+  const stacks = importPayload.version_stacks as unknown[];
+  const edges = importPayload.edges as unknown[];
+  body.innerHTML = `<div class="import-file-row"><span class="import-file-name">${escapeHtml(importFileName)}</span><span>${formatBytes(importFileSize)}</span></div>
+    <div class="import-grid">
+      <div><span>格式</span><strong>${escapeHtml(String(importPayload.format))}</strong></div>
+      <div><span>文件节点</span><strong>${nodes.length.toLocaleString()}</strong></div>
+      <div><span>岛屿</span><strong>${islands.length.toLocaleString()}</strong></div>
+      <div><span>版本栈</span><strong>${stacks.length.toLocaleString()}</strong></div>
+      <div><span>血缘边</span><strong>${edges.length.toLocaleString()}</strong></div>
+      <div><span>导出时间</span><strong>${typeof importPayload.exported_at_ms === 'number' ? formatTime(importPayload.exported_at_ms) : '未记录'}</strong></div>
+    </div>
+    <div class="import-warning">导入将替换当前图数据库中的文件、岛屿、版本栈与血缘边；不会移动或修改磁盘上的物理文件。拓扑导出不包含 embedding 与文本特征，导入后 QuickLook 仍按节点原始路径读取文件。</div>
+    <div class="import-actions"><button class="btn ghost" data-import-choose>重新选择</button><button class="btn ghost" data-import-close>取消</button><button class="btn accent" id="import-confirm">确认导入</button></div>`;
+}
+
+function openImportDialog() {
+  importFileName = '';
+  importFileSize = 0;
+  importPayload = null;
+  importError = '';
+  renderImportDialog();
+  $('import-dialog').classList.remove('hidden');
+}
+
+async function confirmImport() {
+  if (!importPayload) return;
+  const btn = document.querySelector<HTMLButtonElement>('#import-confirm');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '导入中…';
+  }
+  try {
+    const res = await importTopology(importPayload);
+    toast(`已导入拓扑：${res.imported.files} 文件 / ${res.imported.islands} 岛屿 / ${res.imported.stacks} 栈 / ${res.imported.edges} 边`, 'ok');
+    $('import-dialog').classList.add('hidden');
+    importPayload = null;
+    selectedId = null;
+    selectedIslandId = null;
+    hoveredId = null;
+    hoveredIslandId = null;
+    await reloadAll();
+    fitAll();
+  } catch (err) {
+    toast(`导入失败：${(err as Error).message}`, 'error');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '确认导入';
+    }
   }
 }
 
@@ -1812,6 +1997,24 @@ function setupEvents() {
       }
       return;
     }
+    if (!$('shortcut-help').classList.contains('hidden')) {
+      if (e.key === 'Escape' || e.key === '?' || (e.key === '/' && e.shiftKey)) {
+        closeShortcutHelp();
+        e.preventDefault();
+      }
+      return;
+    }
+    if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
+      e.preventDefault();
+      openShortcutHelp();
+      return;
+    }
+    if (e.key === '/') {
+      e.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+      return;
+    }
     if (quicklook?.isOpen) {
       if (quicklook.handleKey(e)) {
         e.preventDefault();
@@ -1834,6 +2037,14 @@ function setupEvents() {
     if (e.key === 'Escape') {
       hideContextMenu();
       searchResultsEl.classList.add('hidden');
+      if (!$('import-dialog').classList.contains('hidden')) {
+        $('import-dialog').classList.add('hidden');
+        return;
+      }
+      if (!$('archive-history').classList.contains('hidden')) {
+        $('archive-history').classList.add('hidden');
+        return;
+      }
       return;
     }
     if (e.key === 'f' || e.key === 'F') {
@@ -1856,15 +2067,101 @@ function setupEvents() {
     }
   });
 
+  $('btn-import').addEventListener('click', () => openImportDialog());
+  $('import-file').addEventListener('change', async (e) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    importFileName = file.name;
+    importFileSize = file.size;
+    importPayload = null;
+    importError = '';
+    if (file.size > 64 * 1024 * 1024) {
+      importError = '文件超过 64 MB 限制';
+      renderImportDialog();
+      return;
+    }
+    try {
+      const raw = JSON.parse(await file.text());
+      const normalized = normalizeImportPayload(raw);
+      if ('error' in normalized) importError = normalized.error;
+      else importPayload = normalized.topology;
+    } catch (err) {
+      importError = `JSON 解析失败：${(err as Error).message}`;
+    }
+    renderImportDialog();
+  });
+  $('import-dialog').addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.id === 'import-dialog' || target.closest('[data-import-close]')) {
+      $('import-dialog').classList.add('hidden');
+      return;
+    }
+    if (target.closest('[data-import-choose]')) {
+      $('import-file').click();
+      return;
+    }
+    if (target.id === 'import-confirm') void confirmImport();
+  });
   $('btn-archive-history').addEventListener('click', () => void openArchiveHistory());
+  $('btn-help').addEventListener('click', () => {
+    if ($('shortcut-help').classList.contains('hidden')) openShortcutHelp();
+    else closeShortcutHelp();
+  });
+  $('shortcut-help').addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.id === 'shortcut-help' || target.closest('[data-help-close]')) closeShortcutHelp();
+  });
   $('archive-history').addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
     if (target.id === 'archive-history' || target.closest('[data-archive-close]')) {
       $('archive-history').classList.add('hidden');
       return;
     }
+    const filterBtn = target.closest<HTMLElement>('[data-archive-filter]');
+    if (filterBtn) {
+      archiveFilter = (filterBtn.dataset.archiveFilter as ArchiveFilter) || 'all';
+      archiveConfirmId = null;
+      renderArchiveList();
+      return;
+    }
+    const detailBtn = target.closest<HTMLElement>('[data-archive-detail]');
+    if (detailBtn) {
+      const id = Number(detailBtn.dataset.archiveDetail);
+      archiveDetailId = archiveDetailId === id ? null : id;
+      archiveConfirmId = null;
+      renderArchiveList();
+      return;
+    }
     const restoreBtn = target.closest<HTMLElement>('[data-restore]');
-    if (restoreBtn) void restoreArchiveTransaction(Number(restoreBtn.dataset.restore));
+    if (restoreBtn) {
+      archiveConfirmId = Number(restoreBtn.dataset.restore);
+      archiveDetailId = null;
+      renderArchiveList();
+      return;
+    }
+    const cancelBtn = target.closest<HTMLElement>('[data-restore-cancel]');
+    if (cancelBtn) {
+      archiveConfirmId = null;
+      renderArchiveList();
+      return;
+    }
+    const confirmBtn = target.closest<HTMLElement>('[data-restore-confirm]');
+    if (confirmBtn) {
+      void restoreArchiveTransaction(Number(confirmBtn.dataset.restoreConfirm));
+      return;
+    }
+    const copyPath = target.closest<HTMLElement>('[data-copy-path]');
+    if (copyPath) {
+      void copyText(copyPath.dataset.copyPath || '', '已复制归档路径');
+      return;
+    }
+    const copySummary = target.closest<HTMLElement>('[data-copy-summary]');
+    if (copySummary) {
+      const tx = archiveTransactions.find((t) => t.id === Number(copySummary.dataset.copySummary));
+      if (tx) void copyText(archiveSummaryText(tx), `已复制事务 #${tx.id} 摘要`);
+    }
   });
   $('btn-fit').addEventListener('click', fitAll);
   $('btn-rescan').addEventListener('click', () => void rescan());
@@ -1965,24 +2262,55 @@ function setupEvents() {
     void handleContextAction(item.dataset.ctx!);
   });
 
-  searchInput.addEventListener('input', () => renderSearchResults(searchInput.value));
+  searchInput.addEventListener('input', () => {
+    searchActiveIndex = -1;
+    renderSearchResults(searchInput.value);
+  });
   searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const items = [...searchResultsEl.querySelectorAll<HTMLElement>('.search-item')];
+      if (!items.length) return;
+      e.preventDefault();
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      searchActiveIndex = (searchActiveIndex + delta + items.length) % items.length;
+      items.forEach((el, i) => el.classList.toggle('active', i === searchActiveIndex));
+      items[searchActiveIndex].scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (e.key === 'Enter') {
-      const first = searchResultsEl.querySelector<HTMLElement>('[data-file-id]');
-      if (first) {
-        const id = Number(first.dataset.fileId);
+      const items = [...searchResultsEl.querySelectorAll<HTMLElement>('.search-item')];
+      const item = items[searchActiveIndex >= 0 ? searchActiveIndex : 0];
+      if (item) {
+        const id = Number(item.dataset.fileId);
         searchResultsEl.classList.add('hidden');
+        searchActiveIndex = -1;
         searchInput.blur();
         void selectFile(id);
         focusFile(id);
       }
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Escape') {
+      searchResultsEl.classList.add('hidden');
+      searchInput.blur();
     }
   });
   searchResultsEl.addEventListener('click', (e) => {
-    const item = (e.target as HTMLElement).closest<HTMLElement>('[data-file-id]');
+    const target = e.target as HTMLElement;
+    const filterBtn = target.closest<HTMLElement>('[data-search-filter]');
+    if (filterBtn) {
+      searchFilter = (filterBtn.dataset.searchFilter as SearchGroup) || 'all';
+      searchActiveIndex = -1;
+      renderSearchResults(searchInput.value);
+      searchInput.focus();
+      return;
+    }
+    const item = target.closest<HTMLElement>('[data-file-id]');
     if (!item) return;
     const id = Number(item.dataset.fileId);
     searchResultsEl.classList.add('hidden');
+    searchActiveIndex = -1;
     void selectFile(id);
     focusFile(id);
   });
@@ -2070,35 +2398,73 @@ function findIslandAt(wx: number, wy: number): ClusterIsland | null {
   return found;
 }
 
+function openShortcutHelp() {
+  $('shortcut-help').classList.remove('hidden');
+}
+
+function closeShortcutHelp() {
+  $('shortcut-help').classList.add('hidden');
+}
+
+function searchGroupOf(kind: string): SearchGroup {
+  if (kind === 'document' || kind === 'ebook') return 'document';
+  if (kind === 'pdf') return 'pdf';
+  if (kind === 'spreadsheet' || kind === 'data') return 'table';
+  if (kind === 'code') return 'code';
+  if (kind === 'image' || kind === 'audio' || kind === 'video') return 'media';
+  return 'other';
+}
+
+function highlightSearchMatch(text: string, q: string): string {
+  const idx = text.toLowerCase().indexOf(q);
+  if (idx < 0) return escapeHtml(text);
+  return `${escapeHtml(text.slice(0, idx))}<mark>${escapeHtml(text.slice(idx, idx + q.length))}</mark>${escapeHtml(text.slice(idx + q.length))}`;
+}
+
 function renderSearchResults(query: string) {
   const q = query.trim().toLowerCase();
   if (!q) {
     searchResultsEl.classList.add('hidden');
     searchResultsEl.innerHTML = '';
+    searchActiveIndex = -1;
     return;
   }
-  const results: FileMeta[] = [];
+  const matches: FileMeta[] = [];
   for (const f of files.values()) {
-    if (f.file_name.toLowerCase().includes(q) || f.uri.toLowerCase().includes(q) || f.extension.toLowerCase() === q) {
-      results.push(f);
-      if (results.length >= 12) break;
-    }
+    if (searchFilter !== 'all' && searchGroupOf(f.kind) !== searchFilter) continue;
+    const isl = islands.get(f.island_id);
+    const hay = [f.file_name, f.uri, f.extension, isl?.inferred_title || '', (isl?.keywords || []).join(' ')].join('\n').toLowerCase();
+    if (hay.includes(q)) matches.push(f);
   }
-  if (results.length === 0) {
-    searchResultsEl.innerHTML = '<div class="search-empty">没有匹配的文件</div>';
+  matches.sort((a, b) => {
+    const an = a.file_name.toLowerCase();
+    const bn = b.file_name.toLowerCase();
+    const ap = an.startsWith(q) ? 0 : an.includes(q) ? 1 : 2;
+    const bp = bn.startsWith(q) ? 0 : bn.includes(q) ? 1 : 2;
+    return ap - bp || an.localeCompare(bn) || a.id - b.id;
+  });
+  const shown = matches.slice(0, 12);
+  const chips = SEARCH_GROUPS.map(
+    (g) => `<button class="search-filter ${searchFilter === g.id ? 'active' : ''}" data-search-filter="${g.id}" role="tab" aria-selected="${searchFilter === g.id}">${g.label}</button>`,
+  ).join('');
+  const head = `<div class="search-head"><div class="search-filters" role="tablist" aria-label="搜索类型筛选">${chips}</div><span class="search-count">${matches.length} 个匹配${matches.length > shown.length ? ` · 显示前 ${shown.length}` : ''}</span></div>`;
+  if (!shown.length) {
+    searchResultsEl.innerHTML = `${head}<div class="search-empty">没有匹配的文件${searchFilter !== 'all' ? '，可切换到“全部”试试' : ''}</div>`;
     searchResultsEl.classList.remove('hidden');
     return;
   }
-  searchResultsEl.innerHTML = results
-    .map((f) => {
-      const isl = islands.get(f.island_id);
-      return `<button class="search-item" data-file-id="${f.id}">
+  searchResultsEl.innerHTML =
+    head +
+    shown
+      .map((f, idx) => {
+        const isl = islands.get(f.island_id);
+        return `<button class="search-item ${idx === searchActiveIndex ? 'active' : ''}" data-file-id="${f.id}">
         <span class="tt-dot kind-${f.kind}"></span>
-        <span class="search-name">${escapeHtml(f.file_name)}</span>
-        <span class="search-meta">${isl ? escapeHtml(isl.inferred_title) : kindLabel(f.kind)}</span>
+        <span class="search-name">${highlightSearchMatch(f.file_name, q)}</span>
+        <span class="search-meta">${isl ? escapeHtml(isl.inferred_title) : kindLabel(f.kind)} · ${escapeHtml(f.extension || kindLabel(f.kind))}</span>
       </button>`;
-    })
-    .join('');
+      })
+      .join('');
   searchResultsEl.classList.remove('hidden');
 }
 

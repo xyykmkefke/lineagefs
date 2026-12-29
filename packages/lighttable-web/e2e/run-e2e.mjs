@@ -72,6 +72,51 @@ if (searchCount > 0) {
   assert('search-select', selected != null, `selected=${selected}`);
 }
 
+await page.keyboard.press('/');
+await page.waitForTimeout(120);
+assert('search-slash-focus', await page.evaluate(() => document.activeElement?.id === 'search-input'));
+await page.fill('#search-input', 'budget');
+await page.waitForTimeout(300);
+const searchUi = await page.evaluate(() => ({
+  filters: document.querySelectorAll('.search-filter').length,
+  mark: document.querySelectorAll('.search-name mark').length,
+  count: document.querySelector('.search-count')?.textContent || '',
+  items: document.querySelectorAll('.search-item').length,
+}));
+assert('search-filters', searchUi.filters === 7 && searchUi.mark > 0 && searchUi.count.includes('匹配'), JSON.stringify(searchUi));
+await page.locator('[data-search-filter="table"]').click();
+await page.waitForTimeout(200);
+assert('search-filter-table', (await page.locator('.search-item').count()) > 0);
+await page.locator('[data-search-filter="code"]').click();
+await page.waitForTimeout(200);
+const emptyText = await page.evaluate(() => document.querySelector('.search-empty')?.textContent || '');
+assert('search-filter-empty', (await page.locator('.search-item').count()) === 0 && emptyText.includes('没有匹配'), emptyText);
+await page.locator('[data-search-filter="all"]').click();
+await page.waitForTimeout(200);
+await page.keyboard.press('ArrowDown');
+await page.waitForTimeout(120);
+const activeIdx = await page.evaluate(() => [...document.querySelectorAll('.search-item')].findIndex((el) => el.classList.contains('active')));
+assert('search-keyboard-active', activeIdx === 0, `active=${activeIdx}`);
+await page.keyboard.press('Enter');
+await page.waitForTimeout(350);
+assert('search-keyboard-enter', await page.evaluate(() => window.__lineagefs.selectedId != null && document.querySelector('#search-results')?.classList.contains('hidden')));
+
+await page.keyboard.press('Shift+/');
+await page.waitForTimeout(220);
+const help = await page.evaluate(() => ({
+  visible: !document.querySelector('#shortcut-help')?.classList.contains('hidden'),
+  rows: document.querySelectorAll('.shortcut-list > div').length,
+}));
+assert('shortcut-help', help.visible && help.rows >= 10, JSON.stringify(help));
+if (shots) await page.screenshot({ path: path.join(shots, 'e2e-shortcut-help.png') });
+await page.keyboard.press('Escape');
+await page.waitForTimeout(120);
+assert('shortcut-help-close', await page.evaluate(() => document.querySelector('#shortcut-help')?.classList.contains('hidden')));
+await page.click('#btn-help');
+await page.waitForTimeout(150);
+assert('shortcut-help-button', await page.evaluate(() => !document.querySelector('#shortcut-help')?.classList.contains('hidden')));
+await page.locator('[data-help-close]').click();
+
 await page.evaluate(() => window.__lineagefs.fitAll());
 await page.waitForTimeout(500);
 const card = await page.evaluate(() => {
@@ -95,15 +140,118 @@ await page.waitForTimeout(500);
 const islandInfo = await page.evaluate(() => document.querySelector('#inspector-body')?.innerText || '');
 assert('island-focus', islandInfo.includes('项目岛屿') || islandInfo.length > 20, islandInfo.slice(0, 30).replace(/\n/g, ' '));
 
+const topology = await page.evaluate(async () => (await fetch('/api/export/topology')).json());
+assert('export-topology', topology.format === 'lineagefs-topology/v1' && topology.nodes.length > 0, `${topology.nodes.length} nodes / ${topology.edges.length} edges`);
+await page.click('#btn-import');
+await page.waitForTimeout(180);
+assert('import-dialog-open', await page.evaluate(() => !document.querySelector('#import-dialog')?.classList.contains('hidden')));
+await page.setInputFiles('#import-file', { name: 'topology.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(topology)) });
+await page.waitForTimeout(300);
+const importPreview = await page.evaluate(() => ({
+  grid: document.querySelectorAll('.import-grid > div').length,
+  text: document.querySelector('.import-grid')?.innerText.replace(/\n/g, ' ') || '',
+  confirm: !!document.querySelector('#import-confirm'),
+  warning: document.querySelector('.import-warning')?.textContent || '',
+}));
+assert('import-preview', importPreview.grid === 6 && importPreview.confirm && importPreview.text.includes(String(topology.nodes.length)) && importPreview.warning.includes('不会移动'), importPreview.text.slice(0, 60));
+if (shots) await page.screenshot({ path: path.join(shots, 'e2e-import-preview.png') });
+await page.locator('#import-dialog [data-import-close]').last().click();
+await page.waitForTimeout(150);
+assert('import-cancel', await page.evaluate(() => document.querySelector('#import-dialog')?.classList.contains('hidden')));
+
+await page.click('#btn-import');
+await page.setInputFiles('#import-file', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{bad') });
+await page.waitForTimeout(250);
+const importBad = await page.evaluate(() => ({
+  error: document.querySelector('.import-error')?.textContent || '',
+  confirm: !!document.querySelector('#import-confirm'),
+}));
+assert('import-invalid-json', importBad.error.includes('JSON 解析失败') && !importBad.confirm, importBad.error);
+await page.locator('#import-dialog [data-import-close]').last().click();
+await page.waitForTimeout(120);
+
+const seededArchive = await page.evaluate(async () => {
+  const h = await (await fetch('/api/archive/history')).json();
+  if (h.transactions.some((t) => t.status === 'committed')) return { seeded: false };
+  const stack = [...window.__lineagefs.stacks.values()].find((s) => s.member_file_ids.length >= 2);
+  if (!stack) return { seeded: false };
+  const r = await fetch('/api/archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stack_id: stack.id }) });
+  return { seeded: r.ok, stackId: stack.id, status: r.status };
+});
+if (seededArchive.seeded) await page.waitForTimeout(1600);
+
 await page.click('#btn-archive-history');
 await page.waitForTimeout(500);
 const archive = await page.evaluate(() => ({
   visible: !document.querySelector('#archive-history')?.classList.contains('hidden'),
   panel: !!document.querySelector('.archive-panel'),
+  filters: document.querySelectorAll('.archive-filter').length,
+  count: document.querySelector('#archive-count')?.textContent || '',
   text: document.querySelector('#archive-history')?.innerText.slice(0, 80) || '',
 }));
 assert('archive-history', archive.visible && archive.panel, archive.text.replace(/\n/g, ' '));
+assert('archive-filters', archive.filters === 3 && archive.count.includes('条事务'), `${archive.filters} filters / ${archive.count}`);
+if (await page.locator('[data-archive-detail]').count()) {
+  await page.locator('[data-archive-detail]').first().click();
+  await page.waitForTimeout(250);
+  const detail = await page.evaluate(() => ({
+    detail: !!document.querySelector('.archive-detail'),
+    moves: document.querySelectorAll('.archive-detail-move').length,
+    grid: document.querySelectorAll('.archive-detail-grid > div').length,
+    summary: !!document.querySelector('[data-copy-summary]'),
+  }));
+  assert('archive-detail', detail.detail && detail.moves >= 1 && detail.grid >= 6 && detail.summary, JSON.stringify(detail));
+  await page.locator('[data-archive-detail]').first().click();
+  await page.waitForTimeout(150);
+  assert('archive-detail-toggle', (await page.locator('.archive-detail').count()) === 0);
+} else {
+  pass('archive-detail', 'no transactions');
+}
+
+if (await page.locator('[data-restore]').count()) {
+  await page.locator('[data-restore]').first().click();
+  await page.waitForTimeout(200);
+  const confirm = await page.evaluate(() => ({
+    visible: !!document.querySelector('.archive-confirm'),
+    confirmBtn: !!document.querySelector('[data-restore-confirm]'),
+    text: document.querySelector('.archive-confirm')?.innerText || '',
+  }));
+  assert('archive-restore-confirm', confirm.visible && confirm.confirmBtn && confirm.text.includes('确认还原'), confirm.text.slice(0, 40).replace(/\n/g, ' '));
+  await page.locator('[data-restore-cancel]').click();
+  await page.waitForTimeout(150);
+  assert('archive-restore-cancel', (await page.locator('.archive-confirm').count()) === 0);
+  await page.locator('[data-restore]').first().click();
+  await page.waitForTimeout(200);
+  await page.locator('[data-restore-confirm]').click();
+  await page.waitForTimeout(2200);
+  const restored = await page.evaluate(async () => {
+    const h = await (await fetch('/api/archive/history')).json();
+    return {
+      restored: h.transactions.some((t) => t.status === 'restored'),
+      panel: !!document.querySelector('.archive-panel'),
+      files: window.__lineagefs.files.size,
+      restoreBtns: document.querySelectorAll('[data-restore]').length,
+    };
+  });
+  assert('archive-restore-execute', restored.restored && restored.panel && restored.files === state.files, JSON.stringify(restored));
+} else {
+  pass('archive-restore-confirm', 'no committed transaction');
+}
+
+await page.locator('[data-archive-filter="restored"]').click();
+await page.waitForTimeout(180);
+const restoredFilter = await page.evaluate(() => ({
+  active: document.querySelector('.archive-filter.active')?.textContent || '',
+  empty: document.querySelector('.archive-empty')?.textContent || '',
+  cards: document.querySelectorAll('.archive-tx').length,
+}));
+assert('archive-filter-restored', restoredFilter.active.includes('已还原'), JSON.stringify(restoredFilter));
+await page.locator('[data-archive-filter="all"]').click();
+await page.waitForTimeout(150);
+assert('archive-filter-all', await page.evaluate(() => (document.querySelector('.archive-filter.active')?.textContent || '').includes('全部')));
 await page.keyboard.press('Escape');
+await page.waitForTimeout(120);
+assert('archive-escape-close', await page.evaluate(() => document.querySelector('#archive-history')?.classList.contains('hidden')));
 
 assert('no-page-errors', pageErrors.length === 0, pageErrors.slice(0, 2).join('; '));
 await browser.close();

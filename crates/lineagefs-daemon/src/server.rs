@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path as AxPath, Query, State};
+use axum::extract::{DefaultBodyLimit, Path as AxPath, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -15,13 +14,13 @@ use futures_util::{SinkExt, StreamExt};
 use lineagefs_bridge::{build_pdfdecomp_url, BridgeEvent};
 use lineagefs_core::container::parse_delimited_rows;
 use lineagefs_core::model::{
-    ClusterIsland, FileFeatures, FileId, FileMeta, FileNode, GpuCardInstance, IslandId, ScanStats,
+    ArchiveTransaction, ClusterIsland, FileId, FileMeta, FileNode, GpuCardInstance, IslandId, ScanStats,
     StackId, TopologyExport,
 };
 use lineagefs_core::thumbnail::{encode_png, generate_thumbnail, generate_tile};
 use lineagefs_core::util::{
-    constant_time_eq, extension_lower, file_name, language_for_extension, mime_for_extension,
-    normalize_path_key, now_ms, random_token, safe_join_under,
+    constant_time_eq, language_for_extension, mime_for_extension, normalize_path_key, now_ms,
+    random_token,
 };
 use lineagefs_store::Store;
 use parking_lot::{Mutex, RwLock};
@@ -64,6 +63,7 @@ pub struct AppState {
     pub web_dist: Option<PathBuf>,
     pub thumb_cache: Mutex<HashMap<(FileId, u32), Vec<u8>>>,
     pub atlas_cache: Mutex<Option<Vec<u8>>>,
+    pub watch_suppress: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -80,6 +80,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/atlas.bin", get(atlas_bin))
         .route("/api/export/topology", get(export_topology_get))
         .route("/api/export", post(export_topology_post))
+        .route("/api/import/topology", post(import_topology))
         .route("/api/archive", post(archive_stack))
         .route("/api/archive/history", get(archive_history))
         .route("/api/restore", post(restore_archive))
@@ -104,6 +105,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     router
         .layer(CompressionLayer::new())
         .layer(CorsLayer::permissive())
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
 }
 
 pub async fn serve(
@@ -549,6 +551,35 @@ async fn export_topology_post(
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum ImportTopologyRequest {
+    Direct(TopologyExport),
+    Wrapped { topology: TopologyExport },
+}
+
+async fn import_topology(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ImportTopologyRequest>,
+) -> Response {
+    let topo = match req {
+        ImportTopologyRequest::Direct(topo) => topo,
+        ImportTopologyRequest::Wrapped { topology } => topology,
+    };
+    match state.store.import_topology(&topo) {
+        Ok(summary) => {
+            reload_engine(&state);
+            state.thumb_cache.lock().clear();
+            *state.atlas_cache.lock() = None;
+            let _ = state
+                .events
+                .send(json!({"type":"graph_reloaded","reason":"import_topology","imported": summary}).to_string());
+            Json(json!({"ok": true, "imported": summary})).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 struct StackRequest {
     stack_id: StackId,
 }
@@ -561,8 +592,10 @@ async fn archive_history(State(state): State<Arc<AppState>>) -> Response {
 }
 
 async fn archive_stack(State(state): State<Arc<AppState>>, Json(req): Json<StackRequest>) -> Response {
+    suppress_all_watch(&state, 2500);
     match state.store.archive_old_versions(req.stack_id) {
         Ok(tx) => {
+            suppress_archive_moves(&state, &tx);
             reload_engine(&state);
             let _ = state.events.send(json!({"type":"graph_reloaded","reason":"archive","transaction":tx}).to_string());
             Json(json!({"transaction": tx})).into_response()
@@ -577,8 +610,10 @@ struct RestoreRequest {
 }
 
 async fn restore_archive(State(state): State<Arc<AppState>>, Json(req): Json<RestoreRequest>) -> Response {
+    suppress_all_watch(&state, 2500);
     match state.store.restore_archive(req.transaction_id) {
         Ok(tx) => {
+            suppress_archive_moves(&state, &tx);
             reload_engine(&state);
             let _ = state.events.send(json!({"type":"graph_reloaded","reason":"restore","transaction":tx}).to_string());
             Json(json!({"transaction": tx})).into_response()
@@ -587,10 +622,28 @@ async fn restore_archive(State(state): State<Arc<AppState>>, Json(req): Json<Res
     }
 }
 
+fn suppress_all_watch(state: &AppState, window_ms: i64) {
+    state
+        .watch_suppress
+        .lock()
+        .insert("__all__".to_string(), now_ms() + window_ms);
+}
+
+fn suppress_archive_moves(state: &AppState, tx: &ArchiveTransaction) {
+    let until = now_ms() + 2500;
+    let mut map = state.watch_suppress.lock();
+    for m in &tx.moves {
+        map.insert(normalize_path_key(&m.original_path), until);
+        map.insert(normalize_path_key(&m.archived_path), until);
+    }
+}
+
 fn reload_engine(state: &AppState) {
     let cfg = state.engine.read().cfg;
     if let Ok(engine) = GraphEngine::load_from_store(&state.store, cfg) {
         *state.engine.write() = engine;
+        state.thumb_cache.lock().clear();
+        *state.atlas_cache.lock() = None;
     }
 }
 
@@ -808,6 +861,7 @@ pub fn spawn_indexer(
     cmd_rx: Receiver<IndexCommand>,
     events: broadcast::Sender<String>,
     bridge_events: Option<broadcast::Sender<BridgeEvent>>,
+    watch_suppress: Arc<Mutex<HashMap<String, i64>>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("lineagefs-indexer".to_string())
@@ -816,22 +870,25 @@ pub fn spawn_indexer(
                 crossbeam_channel::select! {
                     recv(watch_rx) -> msg => {
                         match msg {
-                            Ok(WatchBatch::Paths(paths)) => process_paths(&engine, &store, &paths, &events, &bridge_events),
+                            Ok(WatchBatch::Paths(paths)) => process_paths(&engine, &store, &paths, &events, &bridge_events, &watch_suppress),
                             Ok(WatchBatch::Rescan) => process_rescan(&engine, &store, &roots, &events),
                             Err(_) => {}
                         }
                     }
                     recv(cmd_rx) -> cmd => {
                         match cmd {
-                            Ok(IndexCommand::Paths(paths)) => process_paths(&engine, &store, &paths, &events, &bridge_events),
+                            Ok(IndexCommand::Paths(paths)) => process_paths(&engine, &store, &paths, &events, &bridge_events, &watch_suppress),
                             Ok(IndexCommand::Rescan) => process_rescan(&engine, &store, &roots, &events),
                             Ok(IndexCommand::Reload) => process_reload(&engine, &store, &events),
                             Ok(IndexCommand::BridgeEvent(ev)) => match ev {
                                 BridgeEvent::FilesChanged { paths } => {
                                     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-                                    process_paths(&engine, &store, &paths, &events, &bridge_events);
+                                    process_paths(&engine, &store, &paths, &events, &bridge_events, &watch_suppress);
                                 }
-                                BridgeEvent::ArchiveOrRestore => process_reload(&engine, &store, &events),
+                                BridgeEvent::ArchiveOrRestore => {
+                                    watch_suppress.lock().insert("__all__".to_string(), now_ms() + 1200);
+                                    process_reload(&engine, &store, &events);
+                                }
                             },
                             Ok(IndexCommand::Shutdown) => break,
                             Err(_) => break,
@@ -849,13 +906,31 @@ fn process_paths(
     paths: &[PathBuf],
     events: &broadcast::Sender<String>,
     bridge_events: &Option<broadcast::Sender<BridgeEvent>>,
+    watch_suppress: &Arc<Mutex<HashMap<String, i64>>>,
 ) {
+    if paths.is_empty() {
+        return;
+    }
+    let now = now_ms();
+    let paths: Vec<PathBuf> = {
+        let mut map = watch_suppress.lock();
+        map.retain(|_, until| *until > now);
+        if map.contains_key("__all__") {
+            Vec::new()
+        } else {
+            paths
+                .iter()
+                .filter(|p| !map.contains_key(&normalize_path_key(&p.to_string_lossy())))
+                .cloned()
+                .collect()
+        }
+    };
     if paths.is_empty() {
         return;
     }
     let result = {
         let mut eng = engine.write();
-        eng.apply_changes(store, paths)
+        eng.apply_changes(store, &paths)
     };
     match result {
         Ok(change) => {

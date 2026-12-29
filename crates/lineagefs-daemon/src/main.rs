@@ -191,6 +191,7 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
     } else {
         Some(PrunedWatcher::start(&roots, watch_tx.clone())?)
     };
+    let watch_suppress = Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new()));
     let indexer = spawn_indexer(
         engine.clone(),
         store.clone(),
@@ -199,6 +200,7 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
         cmd_rx,
         events.clone(),
         bridge_events,
+        watch_suppress.clone(),
     );
 
     let web_dist = args.web_dist.or_else(|| {
@@ -223,6 +225,7 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
         web_dist,
         thumb_cache: parking_lot::Mutex::new(std::collections::HashMap::new()),
         atlas_cache: parking_lot::Mutex::new(None),
+        watch_suppress,
     });
 
     let listener = tokio::net::TcpListener::bind(&args.bind).await?;

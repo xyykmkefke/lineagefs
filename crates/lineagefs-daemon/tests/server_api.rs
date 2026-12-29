@@ -29,6 +29,7 @@ fn test_state() -> Arc<AppState> {
         web_dist: None,
         thumb_cache: Mutex::new(std::collections::HashMap::new()),
         atlas_cache: Mutex::new(None),
+        watch_suppress: Arc::new(Mutex::new(std::collections::HashMap::new())),
     })
 }
 
@@ -66,4 +67,106 @@ async fn archive_history_starts_empty() {
     let (status, json) = get_json(app, "/api/archive/history").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["transactions"].as_array().map(|a| a.len()), Some(0));
+}
+
+async fn post_json(app: axum::Router, uri: &str, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    (status, json)
+}
+
+fn sample_topology() -> serde_json::Value {
+    let node = |id: u64, name: &str, stack: Option<u64>| {
+        serde_json::json!({
+            "id": id,
+            "uri": format!("lineagefs://file/hash{id}"),
+            "absolute_path": format!("C:/demo/{name}"),
+            "file_name": name,
+            "extension": "md",
+            "size_bytes": 10,
+            "created_at_ms": 1,
+            "modified_at_ms": 2,
+            "cdc_chunk_hashes": [id, id + 10],
+            "version_stack_id": stack,
+            "island_id": 1,
+            "pos_x": id as f64 * 100.0,
+            "pos_y": 0.0,
+            "is_pinned": false,
+            "blake3_hash": format!("hash{id}"),
+            "kind": "text",
+            "archived": false
+        })
+    };
+    serde_json::json!({
+        "format": "lineagefs-topology/v1",
+        "exported_at_ms": 1,
+        "islands": [{
+            "id": 1,
+            "inferred_title": "demo",
+            "centroid_x": 50.0,
+            "centroid_y": 0.0,
+            "bounding_radius": 100.0,
+            "is_pinned": false,
+            "boundary_polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+            "member_count": 2,
+            "keywords": ["demo"]
+        }],
+        "version_stacks": [{
+            "id": 1,
+            "member_file_ids": [1, 2],
+            "head_file_id": 2,
+            "stem_title": "note"
+        }],
+        "nodes": [node(1, "note_v1.md", Some(1)), node(2, "note_v2.md", Some(1))],
+        "edges": [{
+            "edge_id": 1,
+            "source_file_id": 1,
+            "target_file_id": 2,
+            "relation_type": "version_evolution",
+            "confidence": 0.99,
+            "evidence_detail": "stem"
+        }]
+    })
+}
+
+#[tokio::test]
+async fn import_topology_replaces_graph_and_validates() {
+    let state = test_state();
+    let app = build_router(state);
+    let (status, json) = post_json(app.clone(), "/api/import/topology", sample_topology()).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["imported"]["files"], 2);
+    assert_eq!(json["imported"]["islands"], 1);
+    assert_eq!(json["imported"]["stacks"], 1);
+    assert_eq!(json["imported"]["edges"], 1);
+
+    let (status, meta) = get_json(app.clone(), "/api/meta?compact=1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(meta["files"].as_array().map(|a| a.len()), Some(2));
+    assert_eq!(meta["stacks"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(meta["edge_count"], 1);
+
+    let mut bad = sample_topology();
+    bad["format"] = serde_json::json!("lineagefs-topology/v0");
+    let (status, json) = post_json(app.clone(), "/api/import/topology", bad).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(json["error"].as_str().unwrap_or("").contains("format"));
+
+    let mut dangling = sample_topology();
+    dangling["edges"][0]["target_file_id"] = serde_json::json!(999);
+    let (status, _) = post_json(app, "/api/import/topology", dangling).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

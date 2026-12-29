@@ -37,6 +37,14 @@ pub struct StoreStats {
     pub db_bytes: u64,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
+pub struct ImportSummary {
+    pub files: usize,
+    pub islands: usize,
+    pub stacks: usize,
+    pub edges: usize,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
     path: PathBuf,
@@ -611,6 +619,110 @@ impl Store {
             version_stacks: stacks,
             nodes: files,
             edges,
+        })
+    }
+
+    /// Validate a topology export before importing it. The import only
+    /// replaces graph rows; physical files are never moved or modified.
+    pub fn validate_topology(topo: &TopologyExport) -> Result<()> {
+        if topo.format != "lineagefs-topology/v1" {
+            return Err(StoreError::Invalid(format!(
+                "unsupported topology format: {}",
+                topo.format
+            )));
+        }
+        if topo.nodes.is_empty() {
+            return Err(StoreError::Invalid("topology has no nodes".into()));
+        }
+        if topo.nodes.len() > 200_000 {
+            return Err(StoreError::Invalid("topology has too many nodes (max 200000)".into()));
+        }
+        if topo.edges.len() > 2_000_000 {
+            return Err(StoreError::Invalid("topology has too many edges (max 2000000)".into()));
+        }
+        let mut node_ids: HashSet<FileId> = HashSet::with_capacity(topo.nodes.len());
+        for node in &topo.nodes {
+            if node.id == 0 {
+                return Err(StoreError::Invalid("node id must be non-zero".into()));
+            }
+            if !node_ids.insert(node.id) {
+                return Err(StoreError::Invalid(format!("duplicate node id {}", node.id)));
+            }
+            if node.file_name.trim().is_empty() {
+                return Err(StoreError::Invalid(format!("node {} has empty file_name", node.id)));
+            }
+        }
+        let mut island_ids: HashSet<IslandId> = HashSet::with_capacity(topo.islands.len());
+        for island in &topo.islands {
+            if island.id == 0 || !island_ids.insert(island.id) {
+                return Err(StoreError::Invalid(format!("invalid or duplicate island id {}", island.id)));
+            }
+        }
+        let mut stack_ids: HashSet<StackId> = HashSet::with_capacity(topo.version_stacks.len());
+        for stack in &topo.version_stacks {
+            if stack.id == 0 || !stack_ids.insert(stack.id) {
+                return Err(StoreError::Invalid(format!("invalid or duplicate stack id {}", stack.id)));
+            }
+            if stack.member_file_ids.is_empty() {
+                return Err(StoreError::Invalid(format!("stack {} has no members", stack.id)));
+            }
+            for member in &stack.member_file_ids {
+                if !node_ids.contains(member) {
+                    return Err(StoreError::Invalid(format!("stack {} references missing file {}", stack.id, member)));
+                }
+            }
+            if !node_ids.contains(&stack.head_file_id) {
+                return Err(StoreError::Invalid(format!("stack {} head file {} is missing", stack.id, stack.head_file_id)));
+            }
+        }
+        for node in &topo.nodes {
+            if node.island_id != 0 && !island_ids.contains(&node.island_id) {
+                return Err(StoreError::Invalid(format!(
+                    "node {} references missing island {}",
+                    node.id, node.island_id
+                )));
+            }
+            if let Some(sid) = node.version_stack_id {
+                if !stack_ids.contains(&sid) {
+                    return Err(StoreError::Invalid(format!(
+                        "node {} references missing stack {}",
+                        node.id, sid
+                    )));
+                }
+            }
+        }
+        let mut edge_ids: HashSet<u64> = HashSet::with_capacity(topo.edges.len());
+        for edge in &topo.edges {
+            if edge.edge_id == 0 || !edge_ids.insert(edge.edge_id) {
+                return Err(StoreError::Invalid(format!("invalid or duplicate edge id {}", edge.edge_id)));
+            }
+            if !node_ids.contains(&edge.source_file_id) || !node_ids.contains(&edge.target_file_id) {
+                return Err(StoreError::Invalid(format!(
+                    "edge {} references missing file ({} -> {})",
+                    edge.edge_id, edge.source_file_id, edge.target_file_id
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Import a validated topology JSON into the graph store. Features are
+    /// intentionally empty (the export format is topology-only); QuickLook
+    /// still reads raw files from the imported node paths.
+    pub fn import_topology(&self, topo: &TopologyExport) -> Result<ImportSummary> {
+        Self::validate_topology(topo)?;
+        self.replace_graph(
+            &topo.nodes,
+            &[],
+            &topo.version_stacks,
+            &topo.edges,
+            &topo.islands,
+        )?;
+        Ok(ImportSummary {
+            files: topo.nodes.len(),
+            islands: topo.islands.len(),
+            stacks: topo.version_stacks.len(),
+            edges: topo.edges.len(),
         })
     }
 
@@ -1283,6 +1395,48 @@ mod tests {
         let export = store.export_topology(Some(1)).unwrap();
         assert_eq!(export.nodes.len(), 2);
         assert_eq!(export.edges.len(), 1);
+    }
+
+    #[test]
+    fn topology_import_roundtrip_and_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("a.db")).unwrap();
+        let (files, features, stacks, edges, islands) = sample_graph();
+        store.replace_graph(&files, &features, &stacks, &edges, &islands).unwrap();
+        let export = store.export_topology(None).unwrap();
+        assert_eq!(export.format, "lineagefs-topology/v1");
+
+        let target = Store::open_in_memory().unwrap();
+        let summary = target.import_topology(&export).unwrap();
+        assert_eq!(summary.files, 2);
+        assert_eq!(summary.islands, 1);
+        assert_eq!(summary.stacks, 1);
+        assert_eq!(summary.edges, 1);
+        let roundtrip = target.export_topology(None).unwrap();
+        assert_eq!(roundtrip.nodes.len(), 2);
+        assert_eq!(roundtrip.version_stacks.len(), 1);
+        assert_eq!(roundtrip.edges.len(), 1);
+        assert_eq!(roundtrip.islands.len(), 1);
+
+        let mut bad_format = export.clone();
+        bad_format.format = "lineagefs-topology/v0".into();
+        assert!(matches!(Store::validate_topology(&bad_format), Err(StoreError::Invalid(_))));
+
+        let mut dangling_edge = export.clone();
+        dangling_edge.edges[0].target_file_id = 999;
+        assert!(matches!(Store::validate_topology(&dangling_edge), Err(StoreError::Invalid(_))));
+
+        let mut duplicate_node = export.clone();
+        duplicate_node.nodes[1].id = duplicate_node.nodes[0].id;
+        assert!(matches!(Store::validate_topology(&duplicate_node), Err(StoreError::Invalid(_))));
+
+        let mut missing_stack_member = export.clone();
+        missing_stack_member.version_stacks[0].member_file_ids.push(999);
+        assert!(matches!(Store::validate_topology(&missing_stack_member), Err(StoreError::Invalid(_))));
+
+        let mut empty = export.clone();
+        empty.nodes.clear();
+        assert!(matches!(Store::validate_topology(&empty), Err(StoreError::Invalid(_))));
     }
 
     #[test]

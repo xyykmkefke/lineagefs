@@ -168,6 +168,15 @@ export async function restoreArchive(transactionId: number): Promise<{ transacti
   return postJson('/api/restore', { transaction_id: transactionId });
 }
 
+export interface TopologyImportSummary {
+  ok: boolean;
+  imported: { files: number; islands: number; stacks: number; edges: number };
+}
+
+export async function importTopology(topology: unknown): Promise<TopologyImportSummary> {
+  return postJson<TopologyImportSummary>('/api/import/topology', topology);
+}
+
 export async function getPdfDecompUrl(id: number): Promise<{ url: string; ws_url: string; token: string; uri: string }> {
   const r = await fetch(`/api/pdfdecomp/${id}`);
   if (!r.ok) throw new Error(`pdfdecomp ${r.status}`);
