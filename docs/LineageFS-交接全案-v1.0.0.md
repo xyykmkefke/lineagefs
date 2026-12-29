@@ -330,7 +330,7 @@ flowchart LR
 ## 13. 交接检查清单
 
 - [x] Rust workspace 可编译
-- [x] core/store/gpu/bridge/daemon 测试通过（core 23 / store 2 / gpu 4 / bridge 3 / daemon 4）
+- [x] core/store/gpu/bridge/daemon 测试通过（core 24 / store 2 / gpu 4 / bridge 3 / daemon 4）
 - [x] accuracy gate 5/5
 - [x] demo 120 文件 4 岛屿
 - [x] WebGPU 看片台 + 悬停光弧 + 检视器 + QuickLook + GPU Diff

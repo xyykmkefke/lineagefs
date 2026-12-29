@@ -6,7 +6,7 @@
 ## 1. 结论摘要
 
 - **可运行、可演示**：Rust workspace 编译通过；demo 120 文件 4 岛屿；WebGPU 看片台、悬停光弧、检视器、QuickLook、GPU 卷帘门 Diff、右键菜单、搜索、Canvas2D fallback 均已在 Edge 实测。
-- **核心正确性**：core 23 / store 2 / gpu 4 / bridge 3 / daemon 4 测试通过；版本栈准确率门 5/5；Playwright E2E 19 项通过。
+- **核心正确性**：core 24 / store 2 / gpu 4 / bridge 3 / daemon 4 测试通过；版本栈准确率门 5/5；Playwright E2E 19 项通过。
 - **红线**：全部达标。100k 冷扫描最佳 7.21s（连续 7.2–7.6s）；watcher 冷态首次 create 10.9–12.5ms、热态 0.11–10.3ms；Tauri NSIS 安装包/窗口视觉已确认。
 - **交付完整度**：源码、Web UI、Tauri 壳、Bridge、基准工具、CI、17 张截图、5 份中文报告、release（约 38MB，含 NSIS/MSI 安装包/便携 zip）均已落盘；release daemon 已冒烟。
 

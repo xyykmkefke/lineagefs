@@ -10,14 +10,14 @@
 | 维度 | 结论 |
 |---|---|
 | Rust workspace 编译 | ✅ `cargo check --workspace` 通过 |
-| 核心单测 | ✅ core 23 passed；store 2 passed；gpu 4 passed |
+| 核心单测 | ✅ core 24 passed；store 2 passed；gpu 4 passed |
 | Bridge 集成测试 | ✅ 3 passed（坏 token / resolve+read+patch / archive+restore+events） |
 | 版本栈准确率门 | ✅ accuracy=1.0，5/5 |
 | Demo 扫描 | ✅ 120 文件 / 4 岛屿 / 24 版本栈 / 436 边 / 131ms（新二进制） |
 | Web UI | ✅ WebGPU BC7 4096²、悬停光弧、检视器、QuickLook 全类型、GPU Diff、右键菜单、搜索、岛屿聚焦、Canvas2D fallback、归档历史/还原、PdfDecomp 深链 |
 | 零侵入 | ✅ demo_data 120 文件 SHA-256 变更 0 |
 | Bridge | ✅ 认证/读写/patch/归档/还原/事件 |
-| 自动化测试 | ✅ core 23 / store 2 / gpu 4 / bridge 3 / daemon 4（增量 create-modify-delete、watcher leading-edge、compact meta、archive history）；`npm run e2e` 19 项通过 |
+| 自动化测试 | ✅ core 24 / store 2 / gpu 4 / bridge 3 / daemon 4（增量 create-modify-delete、watcher leading-edge、compact meta、archive history）；`npm run e2e` 19 项通过 |
 | Tauri 桌面壳 | ✅ `cargo check` + `cargo build` + `tauri build --bundles nsis` / `msi` 通过；NSIS 5.0MB + MSI 7.1MB；NSIS 已静默安装并启动，安装版 daemon 健康（120/4/24/436）；窗口截图 `screenshots/17-tauri-installed-window.png`；含 daemon 启动失败错误页 |
 | 100k 冷扫描 <8s | ✅ 已达标：优化后最佳 7.21s（连续 7.2–7.6s；collect 0.61s / analyze 2.91s / infer 1.88s / dbscan 0.64s / store 1.42s）；Desktop 首次 109.3s，Defender 下 analyze 仍有 2.9–59s 波动 |
 | watcher 增量 <50ms | ✅ 冷态首次 create 10.9–12.5ms；热态 create 10.3ms / modify 0.11–0.15ms / delete 1.1–2.2ms；全部 <50ms（早期 81ms 为 Defender 抖动/旧构建） |

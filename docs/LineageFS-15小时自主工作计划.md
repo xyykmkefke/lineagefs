@@ -5,7 +5,7 @@
 
 ## 0. 最终基线（已实测）
 
-- Rust workspace 可编译；core 23 tests、store 2 tests、gpu 4 tests、bridge 3 integration tests 通过；accuracy gate 5/5。
+- Rust workspace 可编译；core 24 tests、store 2 tests、gpu 4 tests、bridge 3 integration tests 通过；accuracy gate 5/5。
 - Demo：120 文件 / 4 岛屿 / 24 版本栈 / 436 边（工作区 demo_data；release demo_data 430 边）；WebGPU BC7 4096² 图集、悬停血缘光弧、检视器、QuickLook、GPU 卷帘门 Diff 已在 Edge 实测。
 - 100k 语料：100020 文件 / 19 岛屿 / 20038 栈 / 393167 边；优化后最佳 7.21s，连续 7.2–7.6s；Desktop 首次 109.3s 作为环境对照。
 - 浏览器 100k：真实 100k 图 Edge WebGPU 加载 2.65s、全景 112fps / 8.9ms、聚焦 149fps / 6.7ms、VRAM 20MB；合成 100k 图 135fps / 20MB。

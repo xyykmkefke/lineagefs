@@ -29,10 +29,12 @@
 - 归档/还原后 `reload_engine` 死锁：`if let` 条件临时 `engine.read()` 守卫未释放即请求 `engine.write()`；改为先复制配置再写锁。
 - watcher 早期冷态 81 ms 抖动：经最终 release daemon 在全新临时副本复测确认已达标，保留历史记录作为环境对照。
 - 归档事务历史列表断言补入 store 测试；daemon 增量测试覆盖 create-modify-delete、watcher leading-edge、compact meta 与 archive history。
+- Linux CI 暴露的跨平台路径缺陷：`canonical_display_path` 对 Unix 绝对路径丢失前导 `/`，导致增量测试找不到文件；修复根路径与 UNC 处理并新增单元测试（core 24）。
+- CI Tauri 检查：Linux 检查前放置 bundle 资源占位文件，移除 `continue-on-error`。
 
 ### Tests
 
-- `cargo test -p lineagefs-core -p lineagefs-store --lib`：core 23 / store 2 通过。
+- `cargo test -p lineagefs-core -p lineagefs-store --lib`：core 24 / store 2 通过。
 - `cargo test -p lineagefs-daemon --tests`：4 项通过。
 - `cargo test -p lineagefs-gpu --lib`：4 项通过。
 - `cargo test -p lineagefs-bridge --test bridge_ws`：3 项通过。

@@ -149,7 +149,7 @@ python scripts/package_release.py
 
 | 检查项 | 结果 |
 | --- | --- |
-| Rust 单元/集成测试 | core 23 / store 2 / gpu 4 / bridge 3 通过；daemon 集成测试 4 项通过（增量 create-modify-delete、watcher leading-edge、compact meta、archive history） |
+| Rust 单元/集成测试 | core 24 / store 2 / gpu 4 / bridge 3 通过；daemon 集成测试 4 项通过（增量 create-modify-delete、watcher leading-edge、compact meta、archive history） |
 | 版本栈准确率门 | `accuracy=1.0`，5/5 通过 |
 | 浏览器 E2E | `npm run e2e` 19/19 通过：加载、WebGPU、fps、VRAM、7 类 QuickLook、搜索、右键菜单、岛屿聚焦、归档历史、无页面错误 |
 | 100k 冷扫描 | 最佳 7.21 s（连续 7.2–7.6 s）：100,020 文件 / 19 岛屿 / 20,038 栈 / 393,167 边 / errors 0 |
@@ -196,7 +196,7 @@ python scripts/package_release.py
 - 看片台当前针对 100k 规模；>100k 的视口裁剪/实例 LOD 与 500k–1M 压测尚未实现。
 - MSI 仅构建成功，未单独做安装实测；Tauri daemon 启动失败错误页通过 `cargo check` 与安装包构建，未单独模拟失败场景截图。
 - 桌面壳暂无自动更新/版本检查；归档事务 diff 预览与拓扑 JSON 导入 UI 未实现。
-- CI 的 `tauri-check` 在 Linux 上 `continue-on-error: true`；Windows 安装包构建需本地执行。
+- CI 在 Linux 上对 Tauri 做 `cargo check`（使用占位资源）；Windows 安装包构建需本地执行。
 - 发布二进制与安装包位于工作区 `../release/`，不随源码仓库提交。
 
 ## 迭代记录
