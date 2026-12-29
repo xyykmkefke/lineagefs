@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>LineageFS · Optical Light Table</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="gpu-canvas"></canvas>
+      <div id="grid-overlay"></div>
+      <div id="vignette"></div>
+      <div id="island-labels"></div>
+      <div id="card-labels"></div>
+
+      <header id="topbar">
+        <div class="brand">
+          <div class="brand-mark"><span></span><span></span><span></span></div>
+          <div class="brand-text">
+            <strong>LineageFS</strong>
+            <small>OPTICAL LIGHT TABLE</small>
+          </div>
+        </div>
+        <div class="search-wrap">
+          <span class="search-icon">⌕</span>
+          <input id="search-input" type="text" placeholder="搜索文件、项目岛屿或关键词…" autocomplete="off" spellcheck="false" />
+          <div id="search-results" class="search-results hidden"></div>
+        </div>
+        <div class="top-stats" id="top-stats"></div>
+        <div class="top-actions">
+          <button id="btn-fit" class="btn ghost" title="适配全图 (F)">适配全图</button>
+          <button id="btn-rescan" class="btn ghost" title="触发局部差量校验">差量校验</button>
+          <button id="btn-export" class="btn ghost" title="导出当前岛屿拓扑 JSON">导出拓扑</button>
+          <button id="btn-archive-history" class="btn ghost" title="查看归档事务并还原">归档历史</button>
+          <div id="conn-status" class="conn-status"><i></i><span>连接中</span></div>
+        </div>
+      </header>
+
+      <aside id="sidebar">
+        <div class="panel-head">
+          <span>项目岛屿</span>
+          <span id="island-count" class="badge">0</span>
+        </div>
+        <div id="island-list" class="island-list"></div>
+        <div class="sidebar-foot">
+          <div class="legend-row"><i class="dot amber"></i>上游祖先 · 引用 / 版本</div>
+          <div class="legend-row"><i class="dot cyan"></i>下游子孙 · 衍生 / 语义</div>
+          <div class="legend-row"><i class="dot slate"></i>常态隐藏连线，悬停点亮</div>
+          <div class="shortcut-grid">
+            <span><kbd>Space</kbd> 穿透预览</span>
+            <span><kbd>←</kbd><kbd>→</kbd> 翻阅版本</span>
+            <span><kbd>Shift</kbd>+拖拽 钉死卡片</span>
+            <span><kbd>Alt</kbd>+拖拽 钉死岛屿</span>
+          </div>
+        </div>
+      </aside>
+
+      <aside id="inspector">
+        <div class="panel-head">
+          <span>光学检视</span>
+          <span id="inspector-kind" class="badge muted">未选择</span>
+        </div>
+        <div id="inspector-body" class="inspector-body">
+          <div class="empty-state">
+            <div class="empty-orbit"></div>
+            <p>悬停卡片点亮血缘光弧</p>
+            <small>点击卡片查看详情，按 Space 原位穿透预览</small>
+          </div>
+        </div>
+      </aside>
+
+      <div id="version-strip" class="version-strip hidden"></div>
+      <div id="minimap-wrap"><canvas id="minimap" width="220" height="150"></canvas><span>MAP</span></div>
+      <div id="tooltip" class="tooltip hidden"></div>
+      <div id="context-menu" class="context-menu hidden"></div>
+      <div id="quicklook" class="quicklook hidden"></div>
+      <div id="archive-history" class="archive-history hidden"></div>
+      <div id="toasts" class="toasts"></div>
+      <footer id="statusbar">
+        <span id="status-hover">就绪</span>
+        <span class="status-right">
+          <span id="status-backend">WebGPU</span>
+          <span id="status-zoom">100%</span>
+          <span id="status-fps">— fps</span>
+          <span id="status-vram">VRAM 0 / 384 MB</span>
+        </span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
