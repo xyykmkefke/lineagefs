@@ -41,6 +41,12 @@ jobs:
         working-directory: packages/shell-desktop/src-tauri
         run: npx --yes @tauri-apps/cli@2.13.1 build --bundles msi
 
+      - name: Generate clean demo DB
+        shell: bash
+        run: |
+          mkdir -p dist-release
+          ./target/release/lineagefs-daemon.exe scan --root demo_data --db dist-release/demo.db --json
+
       - name: Assemble release directory
         shell: bash
         run: LINEAGEFS_RELEASE_DIR="$GITHUB_WORKSPACE/dist-release" python scripts/package_release.py
@@ -55,6 +61,8 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             dist-release/LineageFS_0.1.0_x64-setup.exe
             dist-release/LineageFS_0.1.0_x64_en-US.msi
@@ -63,6 +71,7 @@ jobs:
             dist-release/lineagefs-desktop.exe
             dist-release/lighttable-web-dist.zip
             dist-release/demo_data.zip
+            dist-release/demo.db
             dist-release/SHA256SUMS.txt
             dist-release/README.txt
             dist-release/LICENSE
