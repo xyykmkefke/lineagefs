@@ -21,7 +21,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 项目名 | LineageFS |
-| 版本 | v1.1.5（发布标签 `v1.1.5`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
+| 版本 | v1.1.6（发布标签 `v1.1.6`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
 | 仓库位置 | 工作区子目录 `lineagefs/`（本文件所在目录即仓库根目录） |
 | 远端 | `origin` → `https://github.com/xyykmkefke/lineagefs.git`（private） |
 | 状态 | 公开仓库 + 标准 Runner 自动发布；CSP、安全/无障碍、500k/1M 压测、WebGPU 视口裁剪；E2E 50 项 |
@@ -161,7 +161,7 @@ python scripts/package_release.py
 | --- | --- |
 | Rust 单元/集成测试 | core 24 / store 3 / gpu 4 / bridge 3 通过；daemon 集成测试 7 项通过（增量 create-modify-delete、watcher leading-edge、compact meta、archive history、拓扑导入校验与替换、导入越界路径拒绝、Host/Origin 守卫）；`cargo check --workspace` 0 warning |
 | 版本栈准确率门 | `accuracy=1.0`，5/5 通过 |
-| 浏览器 E2E | `npm run e2e` 50/50 通过：加载、WebGPU、fps、VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱/焦点归还、无 CSP 错误、无页面错误 |
+| 浏览器 E2E | `npm run e2e` 50/50 通过（WebGPU 与 `LINEAGEFS_FORCE_CANVAS2D=1` 强制 Canvas2D 回退均 50/50）：加载、fps、VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱/焦点归还、无 CSP 错误、无页面错误 |
 | 100k 冷扫描 | 最佳 7.21 s（连续 7.2–7.6 s）：100,020 文件 / 19 岛屿 / 20,038 栈 / 393,167 边 / errors 0 |
 | 100k 浏览器视图 | 真实 100k 图 112 fps fit-all / 149 fps focused / 20 MB VRAM；合成 100k 图 135 fps / 20 MB；demo 165 fps / 20 MB |
 | 500k 合成视图（WebGPU） | 新构建 fit-all 86.8 fps / mid-zoom 140.9 fps / focused 159.8 fps / min-zoom 78.2 fps；旧 v1.1.0 对照 82.8 / 85.1 / 101.6 / 85.2 fps；实例缓冲 24 MB，GPU 缓冲合计约 44 MB |
@@ -210,7 +210,7 @@ python scripts/package_release.py
 - 100k 冷扫描耗时受 Windows Defender 抖动影响；CI 基准在 Linux 运行，结果不可直接与 Windows 对照。
 - 看片台已完成 500k/1M WebGPU 合成压测与 CPU 视口裁剪/亚像素保护；500k Canvas2D 回退经小卡片快速路径与 <2px 采样点阵优化后 fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps；更激进的 WebGPU 采样 LOD 尚未实现。
 - 桌面壳暂无自动更新/版本检查；归档事务 diff 预览尚未实现；拓扑 JSON 导入 UI 已在第二阶段实现。
-- 安全残余：本地 HTTP API 仍无 token（依赖回环 + Host/Origin 守卫）；Tauri `security.csp` 仍为 `null`（页面 meta CSP 已生效）；部分 store 错误可能携带路径。
+- 安全残余：本地 HTTP API 仍无 token（依赖回环 + Host/Origin 守卫）；Tauri `security.csp` 已收紧为与页面 meta CSP 一致；部分 store 错误可能携带路径。
 - 无障碍已补 ARIA/焦点陷阱/焦点可见样式，但未做完整 WCAG 逐项审查与屏幕阅读器实测。
 - CI 在 Linux 上对 Tauri 做 `cargo check`（使用占位资源）；Windows 安装包构建需本地执行。
 - 发布二进制与安装包位于工作区 `../release/`，不随源码仓库提交。
@@ -234,6 +234,7 @@ python scripts/package_release.py
 - **v1.1.3 · CSP 与更大规模**：页面 meta CSP 生效且无 CSP 错误（E2E 50/50）；新增 1M WebGPU 与 500k Canvas2D 回退压测数据（1M fit 80.5 / mid 152.4 / focused 163.4 fps；Canvas2D mid 2.8 fps）；发布 `v1.1.3`。
 - **v1.1.4 · Canvas2D 小卡片优化**：<28px 卡片跳过 save/clip/roundRect 走 drawImage + 简单描边快速路径；500k Canvas2D mid-zoom 2.8→15.8 fps；发布 `v1.1.4`。
 - **v1.1.5 · Canvas2D 采样点阵**：<2px 卡片按 1/8 采样绘制 1.5px 点阵（不再整片空白）；500k Canvas2D fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps / min-zoom 48.5 fps；发布 `v1.1.5`。
+- **v1.1.6 · Canvas2D E2E 与 Tauri CSP**：E2E 支持 `LINEAGEFS_FORCE_CANVAS2D=1`，WebGPU 与 Canvas2D 回退均 50/50；Tauri `app.security.csp` 收紧为与页面 meta CSP 一致；发布 `v1.1.6`。
 
 ## 目录
 

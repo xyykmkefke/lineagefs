@@ -144,3 +144,10 @@ E2E 从 42 项扩至 **49 项**，新增：
 - 对屏幕尺寸 <2px 的极小卡片按 1/8 采样绘制 1.5px 点阵（`rgba(150,190,240,0.55)`），避免 500k fit-all 整片空白；<0.4px 仍跳过。
 - 500k Canvas2D 回退压测：fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps / min-zoom 48.5 fps。
 - E2E 50/50 保持通过；发布 `v1.1.5`。
+
+
+### 8.5 Canvas2D E2E 与 Tauri CSP（v1.1.6）
+
+- E2E 支持 `LINEAGEFS_FORCE_CANVAS2D=1`；WebGPU 模式 50/50 通过，Canvas2D 回退模式同样 50/50 通过（`backend=canvas2d`、VRAM 4 MB）。
+- Tauri `app.security.csp` 收紧为与页面 meta CSP 一致的策略字符串，消除 `csp: null` 残余项。
+- 发布 `v1.1.6`。

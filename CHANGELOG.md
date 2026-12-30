@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.6 — 2026-12-30
+
+### Added
+
+- E2E 支持 `LINEAGEFS_FORCE_CANVAS2D=1` 强制 Canvas2D 回退模式；WebGPU 与 Canvas2D 均 50/50 通过（Canvas2D 模式 `backend=canvas2d`、VRAM 4 MB）。
+
+### Changed
+
+- Tauri `app.security.csp` 从 `null` 收紧为与页面 meta CSP 一致：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-src 'none'`。
+- 发布 `v1.1.6`（标签触发 Release workflow 自动发布）。
+
+### Tests
+
+- E2E WebGPU：50/50；E2E Canvas2D 回退：50/50（含 CSP、无障碍、归档/导入/QuickLook 全部通过）。
+
 ## v1.1.5 — 2026-12-30
 
 ### Changed

@@ -16,6 +16,11 @@ const browser = await chromium.launch({
   args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan'],
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+if (process.env.LINEAGEFS_FORCE_CANVAS2D === '1') {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+  });
+}
 const pageErrors = [];
 const consoleErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message));
