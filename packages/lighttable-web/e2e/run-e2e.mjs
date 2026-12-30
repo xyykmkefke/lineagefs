@@ -126,7 +126,8 @@ assert('shortcut-help-button', await page.evaluate(() => !document.querySelector
 await page.locator('[data-help-close]').click();
 
 await page.evaluate(() => window.__lineagefs.fitAll());
-await page.waitForTimeout(500);
+await page.waitForFunction(() => !window.__lineagefs.camera.animating, null, { timeout: 10000, polling: 100 }).catch(() => {});
+await page.waitForTimeout(400);
 const card = await page.evaluate(() => {
   const app = window.__lineagefs;
   const f = [...app.files.values()].find((f) => f.kind === 'pdf') || [...app.files.values()][0];
@@ -135,7 +136,8 @@ const card = await page.evaluate(() => {
   return { sx, sy };
 });
 await page.mouse.click(card.sx, card.sy, { button: 'right' });
-await page.waitForTimeout(250);
+await page.waitForFunction(() => !document.querySelector('#context-menu')?.classList.contains('hidden'), null, { timeout: 5000, polling: 100 }).catch(() => {});
+await page.waitForTimeout(200);
 const ctx = await page.evaluate(() => ({
   visible: !document.querySelector('#context-menu')?.classList.contains('hidden'),
   items: document.querySelectorAll('#context-menu .ctx-item').length,

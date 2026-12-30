@@ -12,6 +12,10 @@
 - `redact_roots` 错误脱敏：handler 错误响应、`index_error` 事件与导入越界提示不再泄露挂载根绝对路径，统一替换为 `<root>`。
 - WebGPU 小卡片采样 LOD：屏幕尺寸 <2.2px 的卡片按 1/4 采样绘制，500k/1M fit-all 与 min-zoom 提升。
 
+### Fixed
+
+- E2E `context-menu` 步骤等待相机动画结束与菜单可见（`waitForFunction`），避免 headless 软件 Canvas2D 低帧率下右键命中漂移导致偶发 0 items。
+
 ### Changed
 
 - 清理 GitHub Release `v1.0.0` / `v1.1.0` / `v1.1.1` 的旧构建资产（含本地构建路径，非密钥），保留 release 历史并在正文标注改用最新 CI 产物。
