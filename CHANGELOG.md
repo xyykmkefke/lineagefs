@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.5 — 2026-12-30
+
+### Changed
+
+- `Canvas2DRenderer` 对屏幕尺寸 <2px 的极小卡片按 1/8 采样绘制 1.5px 点阵（`rgba(150,190,240,0.55)`），避免 500k fit-all 整片空白，同时保持交互帧率；<0.4px 仍跳过。
+- 500k Canvas2D 回退压测：fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps / min-zoom 48.5 fps。
+- 发布 `v1.1.5`（标签触发 Release workflow 自动发布）。
+
+### Tests
+
+- E2E 50/50 通过（WebGPU 路径）；Canvas2D 500k 压测脚本实跑无页面错误。
+
 ## v1.1.4 — 2026-12-30
 
 ### Changed

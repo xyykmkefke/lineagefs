@@ -21,7 +21,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 项目名 | LineageFS |
-| 版本 | v1.1.4（发布标签 `v1.1.4`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
+| 版本 | v1.1.5（发布标签 `v1.1.5`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
 | 仓库位置 | 工作区子目录 `lineagefs/`（本文件所在目录即仓库根目录） |
 | 远端 | `origin` → `https://github.com/xyykmkefke/lineagefs.git`（private） |
 | 状态 | 公开仓库 + 标准 Runner 自动发布；CSP、安全/无障碍、500k/1M 压测、WebGPU 视口裁剪；E2E 50 项 |
@@ -166,7 +166,7 @@ python scripts/package_release.py
 | 100k 浏览器视图 | 真实 100k 图 112 fps fit-all / 149 fps focused / 20 MB VRAM；合成 100k 图 135 fps / 20 MB；demo 165 fps / 20 MB |
 | 500k 合成视图（WebGPU） | 新构建 fit-all 86.8 fps / mid-zoom 140.9 fps / focused 159.8 fps / min-zoom 78.2 fps；旧 v1.1.0 对照 82.8 / 85.1 / 101.6 / 85.2 fps；实例缓冲 24 MB，GPU 缓冲合计约 44 MB |
 | 1M 合成视图（WebGPU） | fit-all 80.5 fps / mid-zoom 152.4 fps / focused 163.4 fps / min-zoom 85 fps；注入 46.9 ms；实例缓冲 48 MB |
-| 500k Canvas2D 回退 | 小卡片（<28px）走无裁剪快速路径后 mid-zoom 2.8→15.8 fps（约 5.6×）；fit-all/min-zoom 跳过 <2px 卡片（65.2 / 120.3 fps 背景）；focused 99 fps |
+| 500k Canvas2D 回退 | 小卡片（<28px）快速路径 + <2px 卡片 1/8 采样点阵显示：fit-all 48.3 fps / mid-zoom 20.3 fps（原 2.8）/ focused 159.7 fps / min-zoom 48.5 fps |
 | 安全审计 | 非回环 Host/Origin 403；导入越界路径 400；raw/thumbnail/open/archive/restore/atlas 规范化路径校验；Windows 打开文件改用 explorer；页面 meta CSP（default-src self / script-src self / object-src none / frame-src none） |
 | 无障碍 | 画布/搜索/小地图/对话框 ARIA 与 aria-live；快捷键/导入/归档浮层焦点陷阱与归还；7 项 E2E 断言通过 |
 | watcher 增量 <50 ms | 最终 release daemon：冷态首次 create 10.9–12.5 ms；热态 create 10.3 ms / modify 0.11–0.15 ms / delete 1.1–2.2 ms |
@@ -208,7 +208,7 @@ python scripts/package_release.py
 ## 已知限制
 
 - 100k 冷扫描耗时受 Windows Defender 抖动影响；CI 基准在 Linux 运行，结果不可直接与 Windows 对照。
-- 看片台已完成 500k/1M WebGPU 合成压测与 CPU 视口裁剪/亚像素保护；500k Canvas2D 回退在 mid-zoom（约 2 万卡片）经小卡片快速路径优化到 15.8 fps，fit-all 会跳过 <2px 卡片；更激进的采样 LOD 尚未实现。
+- 看片台已完成 500k/1M WebGPU 合成压测与 CPU 视口裁剪/亚像素保护；500k Canvas2D 回退经小卡片快速路径与 <2px 采样点阵优化后 fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps；更激进的 WebGPU 采样 LOD 尚未实现。
 - 桌面壳暂无自动更新/版本检查；归档事务 diff 预览尚未实现；拓扑 JSON 导入 UI 已在第二阶段实现。
 - 安全残余：本地 HTTP API 仍无 token（依赖回环 + Host/Origin 守卫）；Tauri `security.csp` 仍为 `null`（页面 meta CSP 已生效）；部分 store 错误可能携带路径。
 - 无障碍已补 ARIA/焦点陷阱/焦点可见样式，但未做完整 WCAG 逐项审查与屏幕阅读器实测。
@@ -233,6 +233,7 @@ python scripts/package_release.py
 - **v1.1.2 · 公开与自动发布**：仓库公开、Git 历史清理个人路径/邮箱；`ci.yml` 增加 `workflow_dispatch` 与 `contents: read`；`release.yml` 现场生成干净 `demo.db` 并自动发布 12 个资产；`package_release.py` 强制 UTF-8 修复 Windows Runner 编码；CI 绿灯、`v1.1.2` 自动发布成功。
 - **v1.1.3 · CSP 与更大规模**：页面 meta CSP 生效且无 CSP 错误（E2E 50/50）；新增 1M WebGPU 与 500k Canvas2D 回退压测数据（1M fit 80.5 / mid 152.4 / focused 163.4 fps；Canvas2D mid 2.8 fps）；发布 `v1.1.3`。
 - **v1.1.4 · Canvas2D 小卡片优化**：<28px 卡片跳过 save/clip/roundRect 走 drawImage + 简单描边快速路径；500k Canvas2D mid-zoom 2.8→15.8 fps；发布 `v1.1.4`。
+- **v1.1.5 · Canvas2D 采样点阵**：<2px 卡片按 1/8 采样绘制 1.5px 点阵（不再整片空白）；500k Canvas2D fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps / min-zoom 48.5 fps；发布 `v1.1.5`。
 
 ## 目录
 

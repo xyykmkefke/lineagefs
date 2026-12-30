@@ -137,3 +137,10 @@ E2E 从 42 项扩至 **49 项**，新增：
 - `Canvas2DRenderer` 对屏幕尺寸 <28px 的卡片走快速路径：跳过 `save` / `roundRect` / `clip` / `restore`，直接 `drawImage`，仅高亮或版本栈卡片绘制简单描边。
 - 500k Canvas2D 回退压测：mid-zoom（约 2 万卡片）从 2.8 fps 提升到 15.8 fps（约 5.6×）；focused 99 fps；fit-all/min-zoom 仍跳过 <2px 卡片（65.2 / 120.3 fps 背景）。
 - WebGPU E2E 50/50 保持通过；发布 `v1.1.4`。
+
+
+### 8.4 Canvas2D 采样点阵（v1.1.5）
+
+- 对屏幕尺寸 <2px 的极小卡片按 1/8 采样绘制 1.5px 点阵（`rgba(150,190,240,0.55)`），避免 500k fit-all 整片空白；<0.4px 仍跳过。
+- 500k Canvas2D 回退压测：fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps / min-zoom 48.5 fps。
+- E2E 50/50 保持通过；发布 `v1.1.5`。

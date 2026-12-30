@@ -603,7 +603,13 @@ export class Canvas2DRenderer implements Renderer {
       const [sx, sy] = camera.worldToScreen(x, y);
       const sw = cw * camera.zoom;
       const sh = ch * camera.zoom;
-      if (sw < 2 || sh < 2) continue;
+      if (sw < 2 || sh < 2) {
+        if (sw >= 0.4 && sh >= 0.4 && (i & 7) === 0) {
+          ctx.fillStyle = 'rgba(150,190,240,0.55)';
+          ctx.fillRect(sx, sy, 1.5, 1.5);
+        }
+        continue;
+      }
       const highlight = data[f + 9];
       const stackDepth = data[f + 8];
       let border = 'rgba(255,255,255,0.16)';
