@@ -162,7 +162,7 @@ python scripts/package_release.py
 | --- | --- |
 | Rust 单元/集成测试 | core 24 / store 3 / gpu 4 / bridge 3 通过；daemon 测试 9 项通过（lib 1：错误根路径脱敏；incremental 2：create-modify-delete、watcher leading-edge；server_api 6：compact meta、archive history、拓扑导入校验与替换、导入越界路径拒绝、Host/Origin 守卫、POST token 校验）；`cargo check --workspace` 0 warning |
 | 版本栈准确率门 | `accuracy=1.0`，5/5 通过 |
-| 浏览器 E2E | `npm run e2e` 50/50 通过（WebGPU 与 `LINEAGEFS_FORCE_CANVAS2D=1` 强制 Canvas2D 回退均 50/50）：加载、fps、VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱/焦点归还、无 CSP 错误、无页面错误；CI `e2e` job 在 `windows-latest` 上自动运行 Canvas2D 回退 50 项（headless 软件渲染环境 fps 下限设为 10，其余断言与本地一致）；`macos` job 在 `macos-15-intel` 通过 `cargo check --workspace` 与 core/store 测试 |
+| 浏览器 E2E | `npm run e2e` 50/50 通过（WebGPU 与 `LINEAGEFS_FORCE_CANVAS2D=1` 强制 Canvas2D 回退均 50/50）：加载、fps、VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱/焦点归还、无 CSP 错误、无页面错误；CI `e2e` job 在 `windows-latest` 上自动运行 Canvas2D 回退 50 项（headless 软件渲染环境 fps 下限设为 1，其余断言与本地一致）；`macos` job 在 `macos-15-intel` 通过 `cargo check --workspace` 与 core/store 测试 |
 | 100k 冷扫描 | 最佳 7.21 s（连续 7.2–7.6 s）：100,020 文件 / 19 岛屿 / 20,038 栈 / 393,167 边 / errors 0 |
 | 100k 浏览器视图 | 真实 100k 图 112 fps fit-all / 149 fps focused / 20 MB VRAM；合成 100k 图 135 fps / 20 MB；demo 165 fps / 20 MB |
 | 500k 合成视图（WebGPU） | 加 1/4 采样 LOD 后 fit-all 103.7 fps / mid-zoom 137.6 fps / focused 110.2 fps / min-zoom 102.2 fps（本机 debug daemon + headless Edge；此前 v1.1.7 为 fit 86.8 / mid 140.9 / focused 159.8 / min 78.2 fps，focused 差异来自运行环境抖动）；实例缓冲 24 MB，GPU 缓冲合计约 44 MB |

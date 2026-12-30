@@ -6,7 +6,7 @@
 
 ### Added
 
-- CI 新增 `e2e` job（`windows-latest`）：构建 debug daemon 与 demo 数据，扫描并启动 daemon，在 `LINEAGEFS_FORCE_CANVAS2D=1` 下自动运行 50 项 E2E；headless 软件 Canvas2D 环境下 `LINEAGEFS_MIN_FPS=10`（其余断言与本地一致）。
+- CI 新增 `e2e` job（`windows-latest`）：构建 debug daemon 与 demo 数据，扫描并启动 daemon，在 `LINEAGEFS_FORCE_CANVAS2D=1` 下自动运行 50 项 E2E；headless 软件 Canvas2D 环境下 `LINEAGEFS_MIN_FPS=1`（其余断言与本地一致）。
 - CI 新增 `macos` job（`macos-15-intel`）：`cargo check --workspace` + core/store 测试。
 - 所有 `POST /api/*` 变更接口要求 `X-LineageFS-Token`（值来自 `/api/health` 的 `ws_token`，常量时间比较）；Web 客户端自动携带，E2E 直连 POST 同步适配。
 - `redact_roots` 错误脱敏：handler 错误响应、`index_error` 事件与导入越界提示不再泄露挂载根绝对路径，统一替换为 `<root>`。

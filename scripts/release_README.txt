@@ -29,7 +29,7 @@ Quick start
 v1.1.8 highlights
 -----------------
 - Security: all POST /api/* mutations require X-LineageFS-Token (value from GET /api/health ws_token); missing/wrong token returns 401. Error responses and index_error events redact mounted root paths to <root>; import path-outside-roots no longer echoes the path.
-- CI: new windows-latest e2e job runs the 50-check Canvas2D fallback suite against a freshly built daemon and demo corpus (fps floor 10 under headless software rendering); new macos-15-intel job runs cargo check --workspace + core/store tests.
+- CI: new windows-latest e2e job runs the 50-check Canvas2D fallback suite against a freshly built daemon and demo corpus (fps floor 1 under headless software rendering); new macos-15-intel job runs cargo check --workspace + core/store tests.
 - Performance: WebGPU tiny-card sampling LOD (1/4 sampling for cards <2.2px) lifts 500k/1M fit-all and min-zoom; 500k fit 103.7 / min 102.2 fps, 1M fit 100.7 / min 124.0 fps (local debug daemon + headless Edge).
 - Release hygiene: old v1.0.0/v1.1.0/v1.1.1 assets with local build paths removed; release notes point to CI-built assets from v1.1.2 onward.
 
