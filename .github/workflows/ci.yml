@@ -120,6 +120,12 @@ jobs:
           if (-not $healthy) { throw "daemon failed to become healthy" }
           $h | ConvertTo-Json -Depth 3
 
+      - name: Run accessibility audit (axe-core + AX tree)
+        working-directory: packages/lighttable-web
+        env:
+          LINEAGEFS_A11Y_STRICT: "1"
+        run: npm run a11y
+
       - name: Run E2E suite (Canvas2D fallback)
         working-directory: packages/lighttable-web
         env:
@@ -134,3 +140,71 @@ jobs:
             $daemonPid = Get-Content daemon.pid
             Stop-Process -Id $daemonPid -Force -ErrorAction SilentlyContinue
           }
+
+  desktop-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/lighttable-web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build web UI
+        working-directory: packages/lighttable-web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build daemon, demo corpus and desktop shell (debug)
+        shell: pwsh
+        run: |
+          cargo build -p lineagefs-daemon
+          cargo run -q -p bench-corpus -- demo --out demo_data
+          New-Item -ItemType Directory -Force -Path target/release | Out-Null
+          Copy-Item target/debug/lineagefs-daemon.exe target/release/lineagefs-daemon.exe -Force
+          cargo build --manifest-path packages/shell-desktop/src-tauri/Cargo.toml
+
+      - name: Smoke launch and close reclaim
+        shell: pwsh
+        run: |
+          $env:LINEAGEFS_PORT = "47831"
+          $env:LINEAGEFS_DAEMON_BIN = (Resolve-Path "target/release/lineagefs-daemon.exe").Path
+          $env:LINEAGEFS_ROOT = (Resolve-Path "demo_data").Path
+          $env:LINEAGEFS_DB = (Join-Path (Get-Location) "smoke.db")
+          $env:LINEAGEFS_WEB_DIST = (Resolve-Path "packages/lighttable-web/dist").Path
+          $desktop = Start-Process -FilePath "packages/shell-desktop/src-tauri/target/debug/lineagefs-desktop.exe" -PassThru
+          $healthy = $false
+          for ($i = 0; $i -lt 80; $i++) {
+            try {
+              $h = Invoke-RestMethod -Uri "http://127.0.0.1:47831/api/health" -TimeoutSec 2
+              if ($h.status -eq "ok") { $healthy = $true; break }
+            } catch {}
+            Start-Sleep -Milliseconds 500
+          }
+          if (-not $healthy) {
+            Stop-Process -Id $desktop.Id -Force -ErrorAction SilentlyContinue
+            throw "desktop shell did not start bundled daemon"
+          }
+          $h | ConvertTo-Json -Depth 2
+          $closed = $desktop.CloseMainWindow()
+          if (-not $closed) {
+            Stop-Process -Id $desktop.Id -Force -ErrorAction SilentlyContinue
+            throw "failed to send close to desktop window"
+          }
+          if (-not $desktop.WaitForExit(15000)) {
+            Stop-Process -Id $desktop.Id -Force -ErrorAction SilentlyContinue
+            throw "desktop shell did not exit after window close"
+          }
+          Start-Sleep -Milliseconds 1200
+          $stillUp = $false
+          try {
+            $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:47831/api/health" -TimeoutSec 1
+            if ($r.StatusCode -eq 200) { $stillUp = $true }
+          } catch {}
+          if ($stillUp) { throw "daemon still listening after desktop shell close" }
+          Write-Output "desktop shell close reclaimed daemon"

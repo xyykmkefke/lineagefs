@@ -80,6 +80,12 @@
       <div id="context-menu" class="context-menu hidden" role="menu" aria-label="文件操作"></div>
       <div id="quicklook" class="quicklook hidden" role="dialog" aria-modal="true" aria-label="穿透预览"></div>
       <div id="archive-history" class="archive-history hidden" role="dialog" aria-modal="true" aria-label="归档事务历史"></div>
+      <div id="archive-preview" class="archive-history hidden" role="dialog" aria-modal="true" aria-labelledby="archive-preview-title">
+        <div class="archive-panel archive-preview-panel">
+          <div class="archive-head"><div><h2 id="archive-preview-title">确认归档旧版本</h2><small>仅移动旧版本到 .lineage_archive · 当前 HEAD 保持原位</small></div><button class="archive-close" data-archive-preview-close>关闭</button></div>
+          <div id="archive-preview-body" class="archive-preview-body" aria-live="polite"></div>
+        </div>
+      </div>
       <div id="import-dialog" class="import-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="import-title">
         <div class="import-panel">
           <div class="archive-head"><div><h2 id="import-title">导入拓扑 JSON</h2><small>校验后替换图数据库 · 物理文件零改动</small></div><button class="archive-close" data-import-close>关闭</button></div>

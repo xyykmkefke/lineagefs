@@ -424,6 +424,28 @@ kbd { font-family: var(--mono); font-size: 9px; padding: 1px 4px; border-radius:
 .archive-detail-actions { display: flex; justify-content: flex-end; }
 .archive-copy-summary { font-size: 10px; padding: 4px 9px; }
 
+/* Archive and restore diff preview */
+.archive-preview-body { padding: 14px 18px 18px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.archive-preview-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.archive-preview-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow: auto; padding-right: 2px; }
+.archive-preview-move { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(15, 25, 43, 0.55); font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.archive-preview-move .name { color: #e2e8f0; flex: 0 1 150px; min-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-preview-move .size { color: var(--dim); flex: none; }
+.archive-preview-paths { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.archive-preview-paths span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-preview-paths .orig { color: #cbd5e1; }
+.archive-preview-paths .target { color: #93c5fd; }
+.archive-preview-badge { font-size: 9px; color: #fca5a5; border: 1px solid rgba(248,113,113,0.45); border-radius: 999px; padding: 1px 6px; flex: none; }
+.archive-preview-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.restore-preview-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 160px; overflow: auto; width: 100%; }
+.restore-preview-move { display: flex; gap: 8px; align-items: baseline; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.restore-preview-move .arrow { color: var(--amber); }
+.restore-preview-move .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.restore-preview-move .size { color: var(--dim); flex: none; margin-left: auto; }
+.restore-preview-loading, .restore-preview-error { color: var(--muted); font-size: 11px; }
+.restore-preview-error { color: #fca5a5; }
+.archive-confirm > div:first-child { flex: 1 1 320px; }
+
 /* Search filters and highlighted results */
 .search-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 6px; border-bottom: 1px solid var(--border); margin-bottom: 4px; flex-wrap: wrap; }
 .search-filters { display: flex; gap: 4px; flex-wrap: wrap; }

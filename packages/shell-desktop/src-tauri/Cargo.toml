@@ -1,6 +1,6 @@
 [package]
 name = "lineagefs-desktop"
-version = "0.1.0"
+version = "1.1.9"
 description = "LineageFS optical light table desktop shell"
 authors = ["LineageFS"]
 license = "MIT"

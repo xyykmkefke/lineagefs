@@ -29,8 +29,8 @@ def copy_if_exists(src: Path, dst: Path):
 tauri = proj / "packages/shell-desktop/src-tauri"
 copy_if_exists(proj / "target/release/lineagefs-daemon.exe", rel / "lineagefs-daemon.exe")
 copy_if_exists(tauri / "target/release/lineagefs-desktop.exe", rel / "lineagefs-desktop.exe")
-copy_if_exists(tauri / "target/release/bundle/nsis/LineageFS_0.1.0_x64-setup.exe", rel / "LineageFS_0.1.0_x64-setup.exe")
-copy_if_exists(tauri / "target/release/bundle/msi/LineageFS_0.1.0_x64_en-US.msi", rel / "LineageFS_0.1.0_x64_en-US.msi")
+copy_if_exists(tauri / "target/release/bundle/nsis/LineageFS_1.1.9_x64-setup.exe", rel / "LineageFS_1.1.9_x64-setup.exe")
+copy_if_exists(tauri / "target/release/bundle/msi/LineageFS_1.1.9_x64_en-US.msi", rel / "LineageFS_1.1.9_x64_en-US.msi")
 # release/demo.db is generated separately with release-relative paths:
 #   cd release && ./lineagefs-daemon.exe scan --root demo_data --db demo.db --json
 

@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 
 use lineagefs_core::embedding::{embedding_from_bytes, embedding_to_bytes, minhash_from_bytes, minhash_to_bytes};
 use lineagefs_core::model::{
-    ArchiveMove, ArchiveTransaction, ClusterIsland, FileFeatures, FileId, FileKind, FileNode,
-    IslandId, LineageEdge, RelationType, StackId, TopologyExport, VersionStack,
+    ArchiveMove, ArchivePreview, ArchivePreviewMove, ArchiveTransaction, ClusterIsland, FileFeatures,
+    FileId, FileKind, FileNode, IslandId, LineageEdge, RelationType, RestorePreview,
+    RestorePreviewMove, StackId, TopologyExport, VersionStack,
 };
-use lineagefs_core::util::{now_ms, random_token};
+use lineagefs_core::util::now_ms;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use thiserror::Error;
@@ -726,6 +727,114 @@ impl Store {
         })
     }
 
+    /// Read-only preview of the physical moves `archive_old_versions` would perform.
+    pub fn preview_archive_old_versions(&self, stack_id: StackId) -> Result<ArchivePreview> {
+        let stack = self
+            .get_stack(stack_id)?
+            .ok_or_else(|| StoreError::NotFound(format!("version stack {stack_id}")))?;
+        if stack.member_file_ids.len() < 2 {
+            return Err(StoreError::Invalid("stack has no old versions".into()));
+        }
+        let head = self
+            .get_file(stack.head_file_id)?
+            .ok_or_else(|| StoreError::NotFound(format!("head file {}", stack.head_file_id)))?;
+        let old_files: Vec<FileNode> = stack
+            .member_file_ids
+            .iter()
+            .filter(|id| **id != stack.head_file_id)
+            .map(|fid| {
+                self.get_file(*fid)?
+                    .ok_or_else(|| StoreError::NotFound(format!("file {fid}")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let head_dir = Path::new(&head.absolute_path)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let archive_root = head_dir.join(".lineage_archive").join(sanitize_component(&stack.stem_title));
+        let mut moves = Vec::with_capacity(old_files.len());
+        let mut total_bytes = 0u64;
+        for file in &old_files {
+            let original = PathBuf::from(&file.absolute_path);
+            let target = archive_target_path(&archive_root, &original, file.id);
+            let meta = std::fs::metadata(&original).ok();
+            let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(file.size_bytes);
+            total_bytes += size_bytes;
+            let file_name = original
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| file.file_name.clone());
+            moves.push(ArchivePreviewMove {
+                file_id: file.id,
+                file_name,
+                original_path: file.absolute_path.clone(),
+                target_path: target.to_string_lossy().to_string(),
+                size_bytes,
+                exists: original.exists(),
+            });
+        }
+        Ok(ArchivePreview {
+            stack_id,
+            stem_title: stack.stem_title,
+            head_file_id: stack.head_file_id,
+            head_path: head.absolute_path,
+            total_files: moves.len(),
+            total_bytes,
+            moves,
+        })
+    }
+
+    /// Read-only preview of the physical moves `restore_archive` would perform.
+    pub fn preview_restore_archive(&self, transaction_id: u64) -> Result<RestorePreview> {
+        let conn = self.conn.lock();
+        let (status, note): (String, String) = conn
+            .query_row(
+                "SELECT status, note FROM archive_transactions WHERE id=?1",
+                params![transaction_id as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::NotFound(format!("archive transaction {transaction_id}")))?;
+        let mut stmt = conn.prepare(
+            "SELECT m.file_id, m.original_path, m.archived_path, COALESCE(f.size_bytes, 0) FROM archive_moves m LEFT JOIN files f ON f.id = m.file_id WHERE m.transaction_id=?1 ORDER BY m.id",
+        )?;
+        let rows = stmt.query_map(params![transaction_id as i64], |r| {
+            Ok((
+                r.get::<_, i64>(0)? as u64,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)? as u64,
+            ))
+        })?;
+        let mut moves = Vec::new();
+        let mut total_bytes = 0u64;
+        for r in rows {
+            let (file_id, original_path, archived_path, db_size) = r?;
+            let archived = PathBuf::from(&archived_path);
+            let original = PathBuf::from(&original_path);
+            let archived_exists = archived.exists();
+            let original_exists = original.exists();
+            let size_bytes = std::fs::metadata(&archived).map(|m| m.len()).unwrap_or(db_size);
+            total_bytes += size_bytes;
+            moves.push(RestorePreviewMove {
+                file_id,
+                original_path,
+                archived_path,
+                size_bytes,
+                archived_exists,
+                original_exists,
+            });
+        }
+        Ok(RestorePreview {
+            transaction_id,
+            status,
+            note,
+            total_files: moves.len(),
+            total_bytes,
+            moves,
+        })
+    }
+
     /// Explicit physical archive: move v1..v(N-1) into `.lineage_archive/`
     /// with a rollback transaction log.
     pub fn archive_old_versions(&self, stack_id: StackId) -> Result<ArchiveTransaction> {
@@ -752,7 +861,9 @@ impl Store {
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| PathBuf::from("."));
         let archive_root = head_dir.join(".lineage_archive").join(sanitize_component(&stack.stem_title));
-        std::fs::create_dir_all(&archive_root)?;
+        std::fs::create_dir_all(&archive_root).map_err(|e| {
+            StoreError::Invalid(format!("failed to create archive directory {}: {e}", archive_root.display()))
+        })?;
 
         let created_at = now_ms();
         let mut conn = self.conn.lock();
@@ -773,22 +884,7 @@ impl Store {
                 result = Err(StoreError::NotFound(format!("physical file {}", original.display())));
                 break;
             }
-            let mut target = archive_root.join(
-                original
-                    .file_name()
-                    .map(|s| s.to_os_string())
-                    .unwrap_or_else(|| format!("file_{fid}").into()),
-            );
-            if target.exists() {
-                let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("file").to_string();
-                let ext = target.extension().and_then(|s| s.to_str()).unwrap_or("").to_string();
-                let suffix = random_token(3);
-                target = archive_root.join(if ext.is_empty() {
-                    format!("{stem}__{suffix}")
-                } else {
-                    format!("{stem}__{suffix}.{ext}")
-                });
-            }
+            let target = archive_target_path(&archive_root, &original, *fid);
             match std::fs::rename(&original, &target) {
                 Ok(()) => {
                     moved_pairs.push((original.clone(), target.clone()));
@@ -812,7 +908,11 @@ impl Store {
                     });
                 }
                 Err(e) => {
-                    result = Err(StoreError::Io(e));
+                    result = Err(StoreError::Invalid(format!(
+                        "failed to move {} to {}: {e}",
+                        original.display(),
+                        target.display()
+                    )));
                     break;
                 }
             }
@@ -898,9 +998,17 @@ impl Store {
                 )));
             }
             if let Some(parent) = original.parent() {
-                std::fs::create_dir_all(parent)?;
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    StoreError::Invalid(format!("failed to create restore directory {}: {e}", parent.display()))
+                })?;
             }
-            std::fs::rename(&archived, &original)?;
+            std::fs::rename(&archived, &original).map_err(|e| {
+                StoreError::Invalid(format!(
+                    "failed to restore {} to {}: {e}",
+                    archived.display(),
+                    original.display()
+                ))
+            })?;
             restored.push((original.clone(), archived.clone()));
             tx.execute(
                 "UPDATE files SET absolute_path=?2, archived=0 WHERE id=?1",
@@ -1339,6 +1447,30 @@ fn kind_from_str(s: &str) -> FileKind {
     }
 }
 
+fn archive_target_path(archive_root: &Path, original: &Path, fid: FileId) -> PathBuf {
+    let file_name = original
+        .file_name()
+        .map(|s| s.to_os_string())
+        .unwrap_or_else(|| format!("file_{fid}").into());
+    let base = archive_root.join(&file_name);
+    if !base.exists() {
+        return base;
+    }
+    let stem = original.file_stem().and_then(|s| s.to_str()).unwrap_or("file").to_string();
+    let ext = original.extension().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    for n in 1..10_000u32 {
+        let candidate = archive_root.join(if ext.is_empty() {
+            format!("{stem}__{n}")
+        } else {
+            format!("{stem}__{n}.{ext}")
+        });
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    base
+}
+
 fn sanitize_component(s: &str) -> String {
     let cleaned: String = s
         .chars()
@@ -1466,9 +1598,25 @@ mod tests {
                 &[],
             )
             .unwrap();
+        let preview = store.preview_archive_old_versions(1).unwrap();
+        assert_eq!(preview.stack_id, 1);
+        assert_eq!(preview.total_files, 1);
+        assert_eq!(preview.total_bytes, 2);
+        assert_eq!(preview.moves[0].file_id, 1);
+        assert_eq!(preview.moves[0].file_name, "report_v1.docx");
+        assert!(preview.moves[0].exists);
+        assert!(preview.moves[0].target_path.contains(".lineage_archive"));
         let tx = store.archive_old_versions(1).unwrap();
         assert_eq!(tx.status, "committed");
         assert_eq!(tx.moves.len(), 1);
+        assert_eq!(tx.moves[0].archived_path, preview.moves[0].target_path);
+        let restore_preview = store.preview_restore_archive(tx.id).unwrap();
+        assert_eq!(restore_preview.transaction_id, tx.id);
+        assert_eq!(restore_preview.status, "committed");
+        assert_eq!(restore_preview.total_files, 1);
+        assert_eq!(restore_preview.total_bytes, 2);
+        assert!(restore_preview.moves[0].archived_exists);
+        assert!(!restore_preview.moves[0].original_exists);
         let history = store.list_archive_transactions().unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].id, tx.id);

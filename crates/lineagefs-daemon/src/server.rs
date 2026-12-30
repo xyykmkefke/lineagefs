@@ -82,8 +82,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/export", post(export_topology_post))
         .route("/api/import/topology", post(import_topology))
         .route("/api/archive", post(archive_stack))
+        .route("/api/archive/preview", get(archive_preview))
         .route("/api/archive/history", get(archive_history))
         .route("/api/restore", post(restore_archive))
+        .route("/api/restore/preview", get(restore_preview))
         .route("/api/pin", post(pin))
         .route("/api/move", post(move_file))
         .route("/api/move_island", post(move_island))
@@ -708,6 +710,49 @@ async fn import_topology(
 #[derive(Deserialize)]
 struct StackRequest {
     stack_id: StackId,
+}
+
+async fn archive_preview(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(stack_id) = q.get("stack_id").and_then(|v| v.parse::<u64>().ok()) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "stack_id required"}))).into_response();
+    };
+    match state.store.preview_archive_old_versions(stack_id) {
+        Ok(preview) => {
+            if preview
+                .moves
+                .iter()
+                .any(|m| !path_under_roots(&state.roots, Path::new(&m.original_path)))
+            {
+                return (StatusCode::FORBIDDEN, "stack path outside mounted roots").into_response();
+            }
+            Json(preview).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    }
+}
+
+async fn restore_preview(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(transaction_id) = q.get("transaction_id").and_then(|v| v.parse::<u64>().ok()) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "transaction_id required"}))).into_response();
+    };
+    match state.store.preview_restore_archive(transaction_id) {
+        Ok(preview) => {
+            if preview.moves.iter().any(|m| {
+                !path_under_roots(&state.roots, Path::new(&m.original_path))
+                    || !path_under_roots(&state.roots, Path::new(&m.archived_path))
+            }) {
+                return (StatusCode::FORBIDDEN, "restore path outside mounted roots").into_response();
+            }
+            Json(preview).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    }
 }
 
 async fn archive_history(State(state): State<Arc<AppState>>) -> Response {

@@ -529,6 +529,7 @@ export class Canvas2DRenderer implements Renderer {
   private width = 1;
   private height = 1;
   private dpr = 1;
+  private bgGrad: CanvasGradient | null = null;
 
   async init(canvas: HTMLCanvasElement): Promise<void> {
     this.canvas = canvas;
@@ -548,6 +549,7 @@ export class Canvas2DRenderer implements Renderer {
     this.dpr = Math.min(2, dpr || 1);
     this.canvas.width = Math.max(1, Math.floor(this.width * this.dpr));
     this.canvas.height = Math.max(1, Math.floor(this.height * this.dpr));
+    this.bgGrad = null;
   }
 
   setInstances(data: Float32Array, count: number): void {
@@ -565,11 +567,14 @@ export class Canvas2DRenderer implements Renderer {
     const w = this.width;
     const h = this.height;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    const grad = ctx.createRadialGradient(w * 0.5, h * 0.42, 0, w * 0.5, h * 0.42, Math.max(w, h) * 0.75);
-    grad.addColorStop(0, '#0c1a2e');
-    grad.addColorStop(0.55, '#07101f');
-    grad.addColorStop(1, '#04070e');
-    ctx.fillStyle = grad;
+    if (!this.bgGrad) {
+      const grad = ctx.createRadialGradient(w * 0.5, h * 0.42, 0, w * 0.5, h * 0.42, Math.max(w, h) * 0.75);
+      grad.addColorStop(0, '#0c1a2e');
+      grad.addColorStop(0.55, '#07101f');
+      grad.addColorStop(1, '#04070e');
+      this.bgGrad = grad;
+    }
+    ctx.fillStyle = this.bgGrad;
     ctx.fillRect(0, 0, w, h);
 
     const spacing = 180 * camera.zoom;
@@ -598,6 +603,14 @@ export class Canvas2DRenderer implements Renderer {
     const bounds = camera.visibleBounds(80);
     const data = this.instances;
     const atlasCanvas = this.atlas?.fallbackCanvas ?? null;
+    const atlasW = atlasCanvas?.width ?? 0;
+    const atlasH = atlasCanvas?.height ?? 0;
+    const zoom = camera.zoom;
+    const camX = camera.x;
+    const camY = camera.y;
+    const halfW = w * 0.5;
+    const halfH = h * 0.5;
+    const dense = this.count > 2000;
     for (let i = 0; i < this.count; i++) {
       const f = i * 12;
       const x = data[f];
@@ -605,9 +618,15 @@ export class Canvas2DRenderer implements Renderer {
       const cw = data[f + 2];
       const ch = data[f + 3];
       if (x + cw < bounds.minX || x > bounds.maxX || y + ch < bounds.minY || y > bounds.maxY) continue;
-      const [sx, sy] = camera.worldToScreen(x, y);
-      const sw = cw * camera.zoom;
-      const sh = ch * camera.zoom;
+      const sw = cw * zoom;
+      const sh = ch * zoom;
+      const maxDim = sw > sh ? sw : sh;
+      if (dense) {
+        if (maxDim < 5 && (i & 3) !== 0) continue;
+        if (maxDim < 10 && (i & 1) !== 0) continue;
+      }
+      const sx = (x - camX) * zoom + halfW;
+      const sy = (y - camY) * zoom + halfH;
       if (sw < 2 || sh < 2) {
         if (sw >= 0.4 && sh >= 0.4 && (i & 7) === 0) {
           ctx.fillStyle = 'rgba(150,190,240,0.55)';
@@ -625,10 +644,10 @@ export class Canvas2DRenderer implements Renderer {
       else if (stackDepth > 0) border = 'rgba(245,158,11,0.65)';
       if (sw < 28 || sh < 28) {
         if (atlasCanvas) {
-          const u0 = data[f + 4] * atlasCanvas.width;
-          const v0 = data[f + 5] * atlasCanvas.height;
-          const u1 = data[f + 6] * atlasCanvas.width;
-          const v1 = data[f + 7] * atlasCanvas.height;
+          const u0 = data[f + 4] * atlasW;
+          const v0 = data[f + 5] * atlasH;
+          const u1 = data[f + 6] * atlasW;
+          const v1 = data[f + 7] * atlasH;
           ctx.drawImage(atlasCanvas, u0, v0, u1 - u0, v1 - v0, sx, sy, sw, sh);
         } else {
           ctx.fillStyle = '#1e293b';
@@ -643,14 +662,14 @@ export class Canvas2DRenderer implements Renderer {
       }
       ctx.save();
       ctx.beginPath();
-      const r = Math.min(9 * camera.zoom, sw / 2, sh / 2);
+      const r = Math.min(9 * zoom, sw / 2, sh / 2);
       roundRect(ctx, sx, sy, sw, sh, r);
       ctx.clip();
       if (atlasCanvas) {
-        const u0 = data[f + 4] * atlasCanvas.width;
-        const v0 = data[f + 5] * atlasCanvas.height;
-        const u1 = data[f + 6] * atlasCanvas.width;
-        const v1 = data[f + 7] * atlasCanvas.height;
+        const u0 = data[f + 4] * atlasW;
+        const v0 = data[f + 5] * atlasH;
+        const u1 = data[f + 6] * atlasW;
+        const v1 = data[f + 7] * atlasH;
         ctx.drawImage(atlasCanvas, u0, v0, u1 - u0, v1 - v0, sx, sy, sw, sh);
       } else {
         ctx.fillStyle = '#1e293b';

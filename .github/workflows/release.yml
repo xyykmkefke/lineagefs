@@ -64,8 +64,8 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            dist-release/LineageFS_0.1.0_x64-setup.exe
-            dist-release/LineageFS_0.1.0_x64_en-US.msi
+            dist-release/LineageFS_1.1.9_x64-setup.exe
+            dist-release/LineageFS_1.1.9_x64_en-US.msi
             dist-release/LineageFS-portable-win64.zip
             dist-release/lineagefs-daemon.exe
             dist-release/lineagefs-desktop.exe

@@ -12,6 +12,10 @@ use tokio::sync::broadcast;
 use tower::ServiceExt;
 
 fn test_state() -> Arc<AppState> {
+    test_state_with_roots(vec![std::path::PathBuf::from("C:/demo")])
+}
+
+fn test_state_with_roots(roots: Vec<std::path::PathBuf>) -> Arc<AppState> {
     let store = Arc::new(Store::open_in_memory().unwrap());
     let engine = Arc::new(RwLock::new(GraphEngine::empty(LayoutConfig::default())));
     let (events, _) = broadcast::channel(16);
@@ -19,7 +23,7 @@ fn test_state() -> Arc<AppState> {
     Arc::new(AppState {
         store,
         engine,
-        roots: vec![std::path::PathBuf::from("C:/demo")],
+        roots,
         ws_token: "test-token".to_string(),
         bridge: Arc::new(RwLock::new(None)),
         events,
@@ -275,4 +279,75 @@ async fn post_requires_matching_api_token() {
         .await
         .unwrap();
     assert_eq!(valid.status(), StatusCode::OK);
+}
+
+
+fn topology_with_paths(paths: &[std::path::PathBuf]) -> serde_json::Value {
+    let mut topo = sample_topology();
+    for (idx, path) in paths.iter().enumerate() {
+        topo["nodes"][idx]["absolute_path"] = serde_json::json!(path.to_string_lossy());
+        topo["nodes"][idx]["size_bytes"] = serde_json::json!(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
+    }
+    topo
+}
+
+#[tokio::test]
+async fn archive_and_restore_preview_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let p1 = dir.path().join("note_v1.md");
+    let p2 = dir.path().join("note_v2.md");
+    std::fs::write(&p1, b"v1").unwrap();
+    std::fs::write(&p2, b"v2").unwrap();
+    let app = build_router(test_state_with_roots(vec![dir.path().to_path_buf()]));
+    let (status, imported) = post_json(app.clone(), "/api/import/topology", topology_with_paths(&[p1.clone(), p2.clone()])).await;
+    assert_eq!(status, StatusCode::OK, "{imported}");
+
+    let (status, preview) = get_json(app.clone(), "/api/archive/preview?stack_id=1").await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["total_files"], 1);
+    assert_eq!(preview["total_bytes"], 2);
+    assert_eq!(preview["moves"][0]["file_name"], "note_v1.md");
+    assert_eq!(preview["moves"][0]["exists"], true);
+    assert!(preview["moves"][0]["target_path"].as_str().unwrap_or("").contains(".lineage_archive"));
+
+    let (status, archived) = post_json(app.clone(), "/api/archive", serde_json::json!({"stack_id": 1})).await;
+    assert_eq!(status, StatusCode::OK, "{archived}");
+    let tx_id = archived["transaction"]["id"].as_u64().unwrap();
+    assert_eq!(archived["transaction"]["moves"][0]["archived_path"], preview["moves"][0]["target_path"]);
+
+    let (status, restore_preview) = get_json(app.clone(), &format!("/api/restore/preview?transaction_id={tx_id}")).await;
+    assert_eq!(status, StatusCode::OK, "{restore_preview}");
+    assert_eq!(restore_preview["status"], "committed");
+    assert_eq!(restore_preview["total_files"], 1);
+    assert_eq!(restore_preview["total_bytes"], 2);
+    assert_eq!(restore_preview["moves"][0]["archived_exists"], true);
+    assert_eq!(restore_preview["moves"][0]["original_exists"], false);
+
+    let (status, restored) = post_json(app, "/api/restore", serde_json::json!({"transaction_id": tx_id})).await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored["transaction"]["status"], "restored");
+    assert!(p1.exists());
+    assert_eq!(std::fs::read(&p1).unwrap(), b"v1");
+}
+
+#[tokio::test]
+async fn archive_error_redacts_mounted_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let p1 = root.join("note_v1.md");
+    let p2 = root.join("note_v2.md");
+    std::fs::write(&p1, b"v1").unwrap();
+    std::fs::write(&p2, b"v2").unwrap();
+    let archive_dir = root.join(".lineage_archive");
+    std::fs::create_dir_all(&archive_dir).unwrap();
+    std::fs::write(archive_dir.join("note"), b"blocker").unwrap();
+    let app = build_router(test_state_with_roots(vec![root.to_path_buf()]));
+    let (status, imported) = post_json(app.clone(), "/api/import/topology", topology_with_paths(&[p1, p2])).await;
+    assert_eq!(status, StatusCode::OK, "{imported}");
+    let (status, error) = post_json(app, "/api/archive", serde_json::json!({"stack_id": 1})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    let message = error["error"].as_str().unwrap_or("");
+    assert!(message.contains("<root>"), "{message}");
+    let root_str = root.to_string_lossy().to_ascii_lowercase();
+    assert!(!message.to_ascii_lowercase().contains(&root_str), "{message}");
 }

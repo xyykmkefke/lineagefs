@@ -21,7 +21,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 项目名 | LineageFS |
-| 版本 | v1.1.7（发布标签 `v1.1.7`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
+| 版本 | v1.1.9（发布标签 `v1.1.9`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本统一为 `1.1.9`，安装包文件名 `LineageFS_1.1.9_x64-setup.exe` / `LineageFS_1.1.9_x64_en-US.msi`） |
 | 仓库位置 | 工作区子目录 `lineagefs/`（本文件所在目录即仓库根目录） |
 | 远端 | `origin` → `https://github.com/xyykmkefke/lineagefs.git`（private） |
 | 状态 | 公开仓库 + 标准 Runner 自动发布（含 Windows E2E CI / macOS Intel CI）；CSP、变更 API token、错误脱敏、无障碍、500k/1M 压测与 WebGPU 采样 LOD；E2E 50 项 |
@@ -60,7 +60,7 @@
 
 ### 工作区发布物（仓库外）
 
-- `../release/`：`lineagefs-daemon.exe`（含拓扑导入与 watcher 抑制）、`lineagefs-desktop.exe`、`LineageFS_0.1.0_x64-setup.exe`（NSIS）、`LineageFS_0.1.0_x64_en-US.msi`、`LineageFS-portable-win64.zip`、`lighttable-web-dist.zip`、`demo_data.zip`、`demo.db`（干净 120 文件 / 4 岛屿 / 24 栈 / 436 边）、`docs/`、`LICENSE`、`CHANGELOG.md`、`SHA256SUMS.txt`。
+- `../release/`：`lineagefs-daemon.exe`（含拓扑导入与 watcher 抑制）、`lineagefs-desktop.exe`、`LineageFS_1.1.9_x64-setup.exe`（NSIS）、`LineageFS_1.1.9_x64_en-US.msi`、`LineageFS-portable-win64.zip`、`lighttable-web-dist.zip`、`demo_data.zip`、`demo.db`（干净 120 文件 / 4 岛屿 / 24 栈 / 436 边）、`docs/`、`LICENSE`、`CHANGELOG.md`、`SHA256SUMS.txt`。
 - `../screenshots/` 24 张：扫描、WebGPU 看片台、100k 真实/合成图、归档历史/详情/还原确认、搜索筛选、快捷键帮助、拓扑导入预览、Tauri 安装窗口、daemon 启动失败错误页、MSI 安装窗口等。
 - 顶层八份中文报告：交接全案、构建验收报告、复查评估、调研报告、15 小时自主工作计划、第二阶段 15 小时自主工作计划、第二阶段验收报告与第二阶段补充验收报告；仓库内 `docs/` 保存副本。
 

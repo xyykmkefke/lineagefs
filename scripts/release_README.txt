@@ -1,19 +1,19 @@
-LineageFS v1.1.8 release bundle
+LineageFS v1.1.9 release bundle
 ================================
 
 Contents
 --------
 - lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore; includes topology import API and watcher suppression)
-- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.8 UI)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.9 UI)
 - demo_data/                120-file, 4-island demo corpus
 - demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 436 edges; daemon can rescan)
 - lineagefs-desktop.exe     Tauri v2 desktop shell (release build)
-- LineageFS_0.1.0_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
-- LineageFS_0.1.0_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.1.9_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.1.9_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
 - LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
 - SHA256SUMS.txt            SHA-256 checksums
 - LICENSE                   MIT license
-- CHANGELOG.md              v1.1.8 changelog
+- CHANGELOG.md              v1.1.9 changelog
 - docs/                     Chinese reports (including second-phase plan and acceptance report)
 
 Quick start
@@ -26,7 +26,7 @@ Quick start
    lineagefs-desktop.exe
    The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
 
-v1.1.8 highlights
+v1.1.9 highlights
 -----------------
 - Security: all POST /api/* mutations require X-LineageFS-Token (value from GET /api/health ws_token); missing/wrong token returns 401. Error responses and index_error events redact mounted root paths to <root>; import path-outside-roots no longer echoes the path.
 - CI: new windows-latest e2e job runs the 50-check Canvas2D fallback suite against a freshly built daemon and demo corpus (fps floor 1 under headless software rendering); new macos-15-intel job runs cargo check --workspace + core/store tests.

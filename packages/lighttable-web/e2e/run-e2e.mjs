@@ -180,6 +180,51 @@ assert('import-invalid-json', importBad.error.includes('JSON 解析失败') && !
 await page.locator('#import-dialog [data-import-close]').last().click();
 await page.waitForTimeout(120);
 
+const archivePreviewTarget = await page.evaluate(async () => {
+  const app = window.__lineagefs;
+  const stack = [...app.stacks.values()].find((s) => s.member_file_ids.length >= 2);
+  if (!stack) return null;
+  const oldId = stack.member_file_ids.find((id) => id !== stack.head_file_id);
+  if (oldId == null) return null;
+  await app.selectFile(oldId);
+  return { oldId, stackId: stack.id };
+});
+if (archivePreviewTarget) {
+  await page.waitForSelector('[data-action="archive"]', { timeout: 8000 });
+  await page.locator('[data-action="archive"]').first().click();
+  await page.waitForFunction(
+    () => !document.querySelector('#archive-preview')?.classList.contains('hidden') && document.querySelectorAll('.archive-preview-move').length > 0,
+    null,
+    { timeout: 8000, polling: 100 },
+  );
+  const archivePreview = await page.evaluate(() => ({
+    visible: !document.querySelector('#archive-preview')?.classList.contains('hidden'),
+    moves: document.querySelectorAll('.archive-preview-move').length,
+    confirm: !!document.querySelector('[data-archive-preview-confirm]'),
+    text: document.querySelector('#archive-preview')?.innerText || '',
+  }));
+  assert('archive-preview', archivePreview.visible && archivePreview.moves >= 1 && archivePreview.confirm && archivePreview.text.includes('确认归档') && archivePreview.text.includes('.lineage_archive'), `${archivePreview.moves} moves`);
+  await page.locator('#archive-preview [data-archive-preview-close]').last().click();
+  await page.waitForTimeout(150);
+  assert('archive-preview-cancel', await page.evaluate(() => document.querySelector('#archive-preview')?.classList.contains('hidden')));
+  await page.locator('[data-action="archive"]').first().click();
+  await page.waitForFunction(
+    () => {
+      const b = document.querySelector('[data-archive-preview-confirm]');
+      return b && !b.disabled;
+    },
+    null,
+    { timeout: 8000, polling: 100 },
+  );
+  await page.locator('[data-archive-preview-confirm]').click();
+  await page.waitForFunction(() => document.querySelector('#archive-preview')?.classList.contains('hidden'), null, { timeout: 8000, polling: 100 });
+  await page.waitForTimeout(1600);
+  assert('archive-preview-confirm', true, `stack ${archivePreviewTarget.stackId}`);
+} else {
+  pass('archive-preview', 'no stack');
+  pass('archive-preview-cancel', 'no stack');
+  pass('archive-preview-confirm', 'no stack');
+}
 const seededArchive = await page.evaluate(async () => {
   const h = await (await fetch('/api/archive/history')).json();
   if (h.transactions.some((t) => t.status === 'committed')) return { seeded: false };
@@ -221,18 +266,27 @@ if (await page.locator('[data-archive-detail]').count()) {
 
 if (await page.locator('[data-restore]').count()) {
   await page.locator('[data-restore]').first().click();
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() => document.querySelectorAll('.restore-preview-move').length > 0, null, { timeout: 8000, polling: 100 });
   const confirm = await page.evaluate(() => ({
     visible: !!document.querySelector('.archive-confirm'),
     confirmBtn: !!document.querySelector('[data-restore-confirm]'),
+    moves: document.querySelectorAll('.restore-preview-move').length,
     text: document.querySelector('.archive-confirm')?.innerText || '',
   }));
   assert('archive-restore-confirm', confirm.visible && confirm.confirmBtn && confirm.text.includes('确认还原'), confirm.text.slice(0, 40).replace(/\n/g, ' '));
+  assert('archive-restore-preview', confirm.moves >= 1 && confirm.text.includes('移回原路径'), `${confirm.moves} moves`);
   await page.locator('[data-restore-cancel]').click();
   await page.waitForTimeout(150);
   assert('archive-restore-cancel', (await page.locator('.archive-confirm').count()) === 0);
   await page.locator('[data-restore]').first().click();
-  await page.waitForTimeout(200);
+  await page.waitForFunction(
+    () => {
+      const b = document.querySelector('[data-restore-confirm]');
+      return b && !b.disabled;
+    },
+    null,
+    { timeout: 8000, polling: 100 },
+  );
   await page.locator('[data-restore-confirm]').click();
   await page.waitForTimeout(2200);
   const restored = await page.evaluate(async () => {

@@ -313,6 +313,47 @@ pub struct ArchiveTransaction {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchivePreviewMove {
+    pub file_id: FileId,
+    pub file_name: String,
+    pub original_path: String,
+    pub target_path: String,
+    pub size_bytes: u64,
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchivePreview {
+    pub stack_id: StackId,
+    pub stem_title: String,
+    pub head_file_id: FileId,
+    pub head_path: String,
+    pub total_files: usize,
+    pub total_bytes: u64,
+    pub moves: Vec<ArchivePreviewMove>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RestorePreviewMove {
+    pub file_id: FileId,
+    pub original_path: String,
+    pub archived_path: String,
+    pub size_bytes: u64,
+    pub archived_exists: bool,
+    pub original_exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RestorePreview {
+    pub transaction_id: u64,
+    pub status: String,
+    pub note: String,
+    pub total_files: usize,
+    pub total_bytes: u64,
+    pub moves: Vec<RestorePreviewMove>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TopologyExport {
     pub format: String,
     pub exported_at_ms: i64,

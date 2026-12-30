@@ -168,6 +168,58 @@ export async function getArchiveHistory(): Promise<{ transactions: ArchiveTransa
   return r.json();
 }
 
+export interface ArchivePreviewMove {
+  file_id: number;
+  file_name: string;
+  original_path: string;
+  target_path: string;
+  size_bytes: number;
+  exists: boolean;
+}
+
+export interface ArchivePreview {
+  stack_id: number;
+  stem_title: string;
+  head_file_id: number;
+  head_path: string;
+  total_files: number;
+  total_bytes: number;
+  moves: ArchivePreviewMove[];
+}
+
+export interface RestorePreviewMove {
+  file_id: number;
+  original_path: string;
+  archived_path: string;
+  size_bytes: number;
+  archived_exists: boolean;
+  original_exists: boolean;
+}
+
+export interface RestorePreview {
+  transaction_id: number;
+  status: string;
+  note: string;
+  total_files: number;
+  total_bytes: number;
+  moves: RestorePreviewMove[];
+}
+
+async function getJsonWithError<T>(url: string, label: string): Promise<T> {
+  const r = await fetch(url);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((data as { error?: string }).error || `${label} ${r.status}`);
+  return data as T;
+}
+
+export async function getArchivePreview(stackId: number): Promise<ArchivePreview> {
+  return getJsonWithError<ArchivePreview>(`/api/archive/preview?stack_id=${stackId}`, 'archive preview');
+}
+
+export async function getRestorePreview(transactionId: number): Promise<RestorePreview> {
+  return getJsonWithError<RestorePreview>(`/api/restore/preview?transaction_id=${transactionId}`, 'restore preview');
+}
+
 export async function restoreArchive(transactionId: number): Promise<{ transaction: ArchiveTransaction }> {
   return postJson('/api/restore', { transaction_id: transactionId });
 }

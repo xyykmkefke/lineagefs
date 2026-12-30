@@ -1,15 +1,19 @@
 import './styles.css';
 import {
   getArchiveHistory,
+  getArchivePreview,
   getHealth,
   getInstances,
   getLineage,
   getMeta,
   getPdfDecompUrl,
+  getRestorePreview,
   importTopology,
   postJson,
   restoreArchive,
+  type ArchivePreview,
   type ArchiveTransaction,
+  type RestorePreview,
 } from './api';
 import { AtlasManager } from './atlas';
 import { Camera } from './camera';
@@ -336,6 +340,12 @@ let archiveTransactions: ArchiveTransaction[] = [];
 let archiveFilter: ArchiveFilter = 'all';
 let archiveDetailId: number | null = null;
 let archiveConfirmId: number | null = null;
+let archivePreview: ArchivePreview | null = null;
+let archivePreviewError = '';
+let archivePreviewBusy = false;
+let restorePreview: RestorePreview | null = null;
+let restorePreviewLoadingId: number | null = null;
+let restorePreviewError = '';
 
 type SearchGroup = 'all' | 'document' | 'pdf' | 'table' | 'code' | 'media' | 'other';
 const SEARCH_GROUPS: { id: SearchGroup; label: string }[] = [
@@ -1502,15 +1512,84 @@ async function archiveFileStack(fileId: number) {
     toast('该文件没有版本栈', 'warn');
     return;
   }
-  await archiveStack(f.version_stack_id);
+  await openArchivePreview(f.version_stack_id);
 }
 
-async function archiveStack(stackId: number) {
+async function openArchivePreview(stackId: number) {
+  const host = $('archive-preview');
+  archivePreview = null;
+  archivePreviewError = '';
+  archivePreviewBusy = false;
+  rememberModalFocus();
+  host.classList.remove('hidden');
+  renderArchivePreview();
+  focusModal(host);
+  try {
+    archivePreview = await getArchivePreview(stackId);
+    renderArchivePreview();
+    focusModal(host);
+  } catch (err) {
+    archivePreviewError = (err as Error).message;
+    renderArchivePreview();
+    focusModal(host);
+  }
+}
+
+function renderArchivePreview() {
+  const host = $('archive-preview');
+  const body = host.querySelector<HTMLElement>('#archive-preview-body');
+  if (!body) return;
+  if (archivePreviewError) {
+    body.innerHTML = `<div class="archive-empty">无法生成归档预览：${escapeHtml(archivePreviewError)}</div><div class="archive-preview-actions"><button class="archive-cancel" data-archive-preview-close>关闭</button></div>`;
+    return;
+  }
+  if (!archivePreview) {
+    body.innerHTML = '<div class="archive-empty">正在计算归档差异…</div>';
+    return;
+  }
+  const p = archivePreview;
+  const moves = p.moves
+    .map(
+      (m) => `<div class="archive-preview-move">
+        <span class="name" title="${escapeHtml(m.file_name)}">${escapeHtml(m.file_name)}</span>
+        <span class="size">${formatBytes(m.size_bytes)}</span>
+        ${m.exists ? '' : '<span class="archive-preview-badge">文件缺失</span>'}
+        <div class="archive-preview-paths"><span class="orig" title="${escapeHtml(m.original_path)}">${escapeHtml(m.original_path)}</span><span class="target" title="${escapeHtml(m.target_path)}">→ ${escapeHtml(m.target_path)}</span></div>
+      </div>`,
+    )
+    .join('');
+  const blocked = archivePreviewBusy || p.moves.some((m) => !m.exists);
+  body.innerHTML = `<div class="archive-detail-grid archive-preview-summary">
+      <div><span>版本栈</span><strong>${escapeHtml(p.stem_title)}</strong></div>
+      <div><span>将归档旧版本</span><strong>${p.total_files} 个</strong></div>
+      <div><span>总大小</span><strong>${formatBytes(p.total_bytes)}</strong></div>
+      <div><span>HEAD 保持原位</span><strong title="${escapeHtml(p.head_path)}">${escapeHtml(p.head_path.split(/[\\/]/).pop() || p.head_path)}</strong></div>
+    </div>
+    <div class="archive-preview-list">${moves}</div>
+    <div class="archive-preview-actions">
+      <button class="archive-cancel" data-archive-preview-close>取消</button>
+      <button class="archive-restore" data-archive-preview-confirm="${p.stack_id}" ${blocked ? 'disabled' : ''}>${archivePreviewBusy ? '归档中…' : `确认归档 ${p.total_files} 个旧版本`}</button>
+    </div>`;
+}
+
+async function confirmArchivePreview(stackId: number) {
+  if (archivePreviewBusy) return;
+  archivePreviewBusy = true;
+  renderArchivePreview();
+  const ok = await archiveStack(stackId);
+  archivePreviewBusy = false;
+  if (ok) closeArchivePreview();
+  else renderArchivePreview();
+}
+
+async function archiveStack(stackId: number): Promise<boolean> {
   try {
     const res = await postJson<{ transaction: { id: number; archived_count?: number } }>('/api/archive', { stack_id: stackId });
     toast(`已归档旧版本 · 事务 #${res.transaction?.id ?? '?'}（原始文件零改动）`, 'ok');
+    return true;
   } catch (err) {
     toast(`归档失败：${(err as Error).message}`, 'error');
+    return false;
   }
 }
 
@@ -1575,7 +1654,7 @@ function focusModal(container: HTMLElement) {
 }
 
 function activeDialog(): HTMLElement | null {
-  for (const id of ['shortcut-help', 'import-dialog', 'archive-history']) {
+  for (const id of ['shortcut-help', 'import-dialog', 'archive-preview', 'archive-history']) {
     const el = $(id);
     if (!el.classList.contains('hidden')) return el;
   }
@@ -1608,6 +1687,25 @@ function closeArchiveHistory() {
   restoreModalFocus();
 }
 
+function closeArchivePreview() {
+  const host = $('archive-preview');
+  if (host.classList.contains('hidden')) return;
+  host.classList.add('hidden');
+  const body = host.querySelector<HTMLElement>('#archive-preview-body');
+  if (body) body.innerHTML = '';
+  archivePreview = null;
+  archivePreviewError = '';
+  archivePreviewBusy = false;
+  restoreModalFocus();
+}
+
+function resetRestoreConfirm() {
+  archiveConfirmId = null;
+  restorePreview = null;
+  restorePreviewLoadingId = null;
+  restorePreviewError = '';
+}
+
 function closeImportDialog() {
   const host = $('import-dialog');
   if (host.classList.contains('hidden')) return;
@@ -1618,7 +1716,7 @@ function closeImportDialog() {
 async function openArchiveHistory() {
   const host = $('archive-history');
   archiveDetailId = null;
-  archiveConfirmId = null;
+  resetRestoreConfirm();
   rememberModalFocus();
   host.classList.remove('hidden');
   host.innerHTML = `<div class="archive-panel" role="dialog" aria-modal="true" aria-label="归档事务历史"><div class="archive-head"><div><h2>归档事务历史</h2><small>显式归档 · 可还原 · 原始文件零改动</small></div><button class="archive-close" data-archive-close>关闭</button></div><div class="archive-tools"><div class="archive-filters" id="archive-filters" role="tablist" aria-label="归档状态筛选"></div><span class="archive-count" id="archive-count"></span></div><div class="archive-list"><div class="archive-empty">加载归档事务…</div></div></div>`;
@@ -1670,9 +1768,7 @@ function renderArchiveList() {
         .join('');
       const more = tx.moves.length > 3 ? `<div class="archive-move archive-more">… 另有 ${tx.moves.length - 3} 个文件，点击“详情”查看全部</div>` : '';
       const detail = archiveDetailId === tx.id ? renderArchiveDetail(tx) : '';
-      const confirm = archiveConfirmId === tx.id
-        ? `<div class="archive-confirm" role="alert"><div><strong>确认还原事务 #${tx.id}？</strong><span>将把 ${tx.moves.length} 个文件从归档目录移回原路径；已归档旧版本会恢复为可见版本，操作不会自动撤销。</span></div><div class="archive-confirm-actions"><button class="archive-cancel" data-restore-cancel>取消</button><button class="archive-restore" data-restore-confirm="${tx.id}">确认还原 ${tx.moves.length} 个文件</button></div></div>`
-        : '';
+      const confirm = archiveConfirmId === tx.id ? renderRestoreConfirm(tx) : '';
       const actions = `<div class="archive-tx-actions"><button class="archive-detail-btn" data-archive-detail="${tx.id}" aria-expanded="${archiveDetailId === tx.id}">${archiveDetailId === tx.id ? '收起详情' : '详情'}</button>${tx.status === 'committed' ? `<button class="archive-restore" data-restore="${tx.id}">还原此事务</button>` : ''}</div>`;
       return `<div class="archive-tx" data-tx-id="${tx.id}">
         <div class="archive-tx-head">
@@ -1688,6 +1784,49 @@ function renderArchiveList() {
       </div>`;
     })
     .join('');
+}
+
+function renderRestoreConfirm(tx: ArchiveTransaction): string {
+  const loading = restorePreviewLoadingId === tx.id;
+  const preview = restorePreview && restorePreview.transaction_id === tx.id ? restorePreview : null;
+  let detail = '';
+  if (restorePreviewError) {
+    detail = `<span class="restore-preview-error">无法生成还原预览：${escapeHtml(restorePreviewError)}</span>`;
+  } else if (loading || !preview) {
+    detail = '<span class="restore-preview-loading">正在计算还原差异…</span>';
+  } else {
+    const moves = preview.moves
+      .map(
+        (m) => `<div class="restore-preview-move">
+          <span class="path" title="${escapeHtml(m.archived_path)}">${escapeHtml(m.archived_path.split(/[\\/]/).slice(-2).join('/'))}</span>
+          <span class="arrow">→</span>
+          <span class="path" title="${escapeHtml(m.original_path)}">${escapeHtml(m.original_path.split(/[\\/]/).slice(-2).join('/'))}</span>
+          <span class="size">${formatBytes(m.size_bytes)}</span>
+          ${m.archived_exists ? '' : '<span class="archive-preview-badge">归档文件缺失</span>'}
+          ${m.original_exists ? '<span class="archive-preview-badge">原路径已占用</span>' : ''}
+        </div>`,
+      )
+      .join('');
+    detail = `<span>将把 ${preview.total_files} 个文件（${formatBytes(preview.total_bytes)}）从归档目录移回原路径；已归档旧版本会恢复为可见版本，操作不会自动撤销。</span><div class="restore-preview-list">${moves}</div>`;
+  }
+  const blocked = loading || !!restorePreviewError || !preview || preview.moves.some((m) => !m.archived_exists || m.original_exists);
+  return `<div class="archive-confirm" role="alert"><div><strong>确认还原事务 #${tx.id}？</strong>${detail}</div><div class="archive-confirm-actions"><button class="archive-cancel" data-restore-cancel>取消</button><button class="archive-restore" data-restore-confirm="${tx.id}" ${blocked ? 'disabled' : ''}>确认还原 ${tx.moves.length} 个文件</button></div></div>`;
+}
+
+async function loadRestorePreview(transactionId: number) {
+  restorePreview = null;
+  restorePreviewError = '';
+  restorePreviewLoadingId = transactionId;
+  renderArchiveList();
+  try {
+    const preview = await getRestorePreview(transactionId);
+    if (archiveConfirmId === transactionId) restorePreview = preview;
+  } catch (err) {
+    if (archiveConfirmId === transactionId) restorePreviewError = (err as Error).message;
+  } finally {
+    if (restorePreviewLoadingId === transactionId) restorePreviewLoadingId = null;
+    if (archiveConfirmId === transactionId) renderArchiveList();
+  }
 }
 
 function renderArchiveDetail(tx: ArchiveTransaction): string {
@@ -1721,7 +1860,7 @@ async function restoreArchiveTransaction(transactionId: number) {
   try {
     await restoreArchive(transactionId);
     toast(`已还原归档事务 #${transactionId}`, 'ok');
-    archiveConfirmId = null;
+    resetRestoreConfirm();
     archiveDetailId = null;
     await reloadAll();
     await openArchiveHistory();
@@ -2117,6 +2256,10 @@ function setupEvents() {
         closeImportDialog();
         return;
       }
+      if (!$('archive-preview').classList.contains('hidden')) {
+        closeArchivePreview();
+        return;
+      }
       if (!$('archive-history').classList.contains('hidden')) {
         closeArchiveHistory();
         return;
@@ -2189,6 +2332,15 @@ function setupEvents() {
     const target = e.target as HTMLElement;
     if (target.id === 'shortcut-help' || target.closest('[data-help-close]')) closeShortcutHelp();
   });
+  $('archive-preview').addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.id === 'archive-preview' || target.closest('[data-archive-preview-close]')) {
+      closeArchivePreview();
+      return;
+    }
+    const confirm = target.closest<HTMLElement>('[data-archive-preview-confirm]');
+    if (confirm) void confirmArchivePreview(Number(confirm.dataset.archivePreviewConfirm));
+  });
   $('archive-history').addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
     if (target.id === 'archive-history' || target.closest('[data-archive-close]')) {
@@ -2198,7 +2350,7 @@ function setupEvents() {
     const filterBtn = target.closest<HTMLElement>('[data-archive-filter]');
     if (filterBtn) {
       archiveFilter = (filterBtn.dataset.archiveFilter as ArchiveFilter) || 'all';
-      archiveConfirmId = null;
+      resetRestoreConfirm();
       renderArchiveList();
       return;
     }
@@ -2206,20 +2358,25 @@ function setupEvents() {
     if (detailBtn) {
       const id = Number(detailBtn.dataset.archiveDetail);
       archiveDetailId = archiveDetailId === id ? null : id;
-      archiveConfirmId = null;
+      resetRestoreConfirm();
       renderArchiveList();
       return;
     }
     const restoreBtn = target.closest<HTMLElement>('[data-restore]');
     if (restoreBtn) {
-      archiveConfirmId = Number(restoreBtn.dataset.restore);
+      const id = Number(restoreBtn.dataset.restore);
+      archiveConfirmId = id;
       archiveDetailId = null;
+      restorePreview = null;
+      restorePreviewError = '';
+      restorePreviewLoadingId = null;
       renderArchiveList();
+      void loadRestorePreview(id);
       return;
     }
     const cancelBtn = target.closest<HTMLElement>('[data-restore-cancel]');
     if (cancelBtn) {
-      archiveConfirmId = null;
+      resetRestoreConfirm();
       renderArchiveList();
       return;
     }
