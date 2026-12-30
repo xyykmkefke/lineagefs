@@ -2,6 +2,43 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.3 — 2026-12-30
+
+### Added
+
+- 页面 meta CSP：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-src 'none'`；E2E 新增 `no-csp-errors` 断言，总数 50 项。
+- `bench-500k.mjs` 支持 `LINEAGEFS_SYNTHETIC=1000000` 与 `LINEAGEFS_FORCE_CANVAS2D=1`；新增 1M WebGPU 与 500k Canvas2D 回退压测数据。
+
+### Changed
+
+- 1M WebGPU 合成视图：fit-all 80.5 fps / mid-zoom 152.4 fps / focused 163.4 fps / min-zoom 85 fps；注入 46.9 ms；实例缓冲 48 MB。
+- 500k Canvas2D 回退：fit-all/min-zoom 跳过 <2px 卡片（97.7 / 123.8 fps 背景）；mid-zoom 约 2 万卡片仅 2.8 fps；focused 154.4 fps。记录为已知限制。
+- 发布 `v1.1.3`（标签触发 Release workflow 自动构建与发布）。
+
+### Tests
+
+- E2E：50/50 通过（含 `no-csp-errors`、`no-page-errors`）。
+- 1M WebGPU 与 500k Canvas2D 压测脚本实跑通过。
+
+## v1.1.2 — 2026-12-30
+
+### Added
+
+- 公开仓库迁移：Git 历史与当前树清理个人路径/邮箱（提交作者、提交者、标签作者统一为 `Deckard <xyykmkefke@users.noreply.github.com>`）；本地保留改写前备份。
+- `release.yml` 在打包前用 release daemon 扫描 `demo_data` 生成干净 `demo.db`，纳入 `SHA256SUMS.txt` 与发布资产；开启自动 release notes 与 `fail_on_unmatched_files`。
+- `ci.yml` 增加 `workflow_dispatch` 与 `contents: read`；`bench-100k.yml` 增加 `contents: read`。
+
+### Changed
+
+- `package_release.py` 强制 stdout UTF-8，修复 Windows Runner 上 cp1252 打印中文文件名导致的 `UnicodeEncodeError`。
+- 尝试新增 `macos-latest` CI job；GitHub 托管 macOS arm64 Runner 因容量限制 15 分钟无法分配（`The job was not acquired by Runner of type hosted`），已移除该 job 以保持 CI 绿灯。
+- 公开后 GitHub Actions 账单阻塞解除：`ci.yml` 在标准 Runner 上通过；`v1.1.2` 由 Release workflow 自动构建并发布 12 个资产（`windows-release` 12m48s，全部步骤成功）。
+
+### Tests
+
+- CI：`rust` / `web` / `tauri-check` 全部成功。
+- 下载 `v1.1.2` 的 `SHA256SUMS.txt` / `demo.db` / `lineagefs-daemon.exe` / `lineagefs-desktop.exe` 抽检 `sha256sum -c --ignore-missing` 全部 OK；二进制无 `Users.ASUS` 路径，`demo.db` 路径为 `D:\a\lineagefs\lineagefs\demo_data\...`。
+
 ## v1.1.1 — 2026-12-30
 
 ### Added

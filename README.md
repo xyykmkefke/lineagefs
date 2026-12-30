@@ -21,10 +21,10 @@
 | 项目 | 内容 |
 | --- | --- |
 | 项目名 | LineageFS |
-| 版本 | v1.1.1（发布标签 `v1.1.1`；v1.1.0 标签保留；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
+| 版本 | v1.1.3（发布标签 `v1.1.3`；v1.1.2 为公开后首个标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
 | 仓库位置 | 工作区子目录 `lineagefs/`（本文件所在目录即仓库根目录） |
 | 远端 | `origin` → `https://github.com/xyykmkefke/lineagefs.git`（private） |
-| 状态 | v1.1.1 第二阶段补充收口：安全/无障碍加固、Tauri 关闭回收验证、500k 压测与 WebGPU 视口裁剪、E2E 49 项 |
+| 状态 | 公开仓库 + 标准 Runner 自动发布；CSP、安全/无障碍、500k/1M 压测、WebGPU 视口裁剪；E2E 50 项 |
 | 交付形态 | Rust workspace + WebGPU 单页看片台 + Tauri v2 桌面壳；全部本地运行，无云端调用 |
 | 平台 | Windows x86_64（NSIS/MSI 安装包与便携 zip）；Rust/Web 代码可在 Linux CI 检查 |
 | 许可证 | MIT（见 `LICENSE`） |
@@ -47,8 +47,8 @@
 | 路径 | 说明 |
 | --- | --- |
 | `packages/lighttable-web` | Vite + TypeScript + WebGPU 光学看片台（Canvas2D 回退）：悬停血缘弧、检查器、QuickLook（PDF/图片/代码/Markdown/表格/演示/文档）、版本胶片、GPU wipe diff、搜索 kind 筛选/计数高亮/键盘导航、快捷键帮助浮层、右键菜单、小地图、岛屿聚焦、归档详情/状态筛选/确认还原、拓扑导入预览与确认、PdfDecomp 深链 |
-| `packages/lighttable-web/e2e/run-e2e.mjs` | 可重复 Playwright E2E（49 项），覆盖加载、WebGPU、fps/VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱与无页面错误 |
-| `packages/lighttable-web/e2e/bench-500k.mjs` | 500k 合成实例 WebGPU 压测脚本：注入 500k 实例并采样 fit-all / mid-zoom / focused / min-zoom fps 与 VRAM |
+| `packages/lighttable-web/e2e/run-e2e.mjs` | 可重复 Playwright E2E（50 项），覆盖加载、WebGPU、fps/VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱、CSP 与无页面错误 |
+| `packages/lighttable-web/e2e/bench-500k.mjs` | 合成实例压测脚本（默认 500k，可设 `LINEAGEFS_SYNTHETIC=1000000`；`LINEAGEFS_FORCE_CANVAS2D=1` 测 Canvas2D 回退）：采样 fit-all / mid-zoom / focused / min-zoom fps 与 VRAM |
 | `packages/shell-desktop/src-tauri` | Tauri v2 桌面壳：启动并守护 daemon、加载看片台；daemon 启动失败时显示中文错误页；打包资源含 web dist、daemon、demo_data |
 | `tests/bench_corpus` | 混合语料生成器（100k/120 demo）、版本栈准确率门、SHA-256 目录树工具 |
 | `benchmarks/` | 100k 冷扫描实测 JSON/日志（Desktop 首次、重跑、优化最佳、优化最终） |
@@ -161,11 +161,13 @@ python scripts/package_release.py
 | --- | --- |
 | Rust 单元/集成测试 | core 24 / store 3 / gpu 4 / bridge 3 通过；daemon 集成测试 7 项通过（增量 create-modify-delete、watcher leading-edge、compact meta、archive history、拓扑导入校验与替换、导入越界路径拒绝、Host/Origin 守卫）；`cargo check --workspace` 0 warning |
 | 版本栈准确率门 | `accuracy=1.0`，5/5 通过 |
-| 浏览器 E2E | `npm run e2e` 49/49 通过：加载、WebGPU、fps、VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱/焦点归还、无页面错误 |
+| 浏览器 E2E | `npm run e2e` 50/50 通过：加载、WebGPU、fps、VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱/焦点归还、无 CSP 错误、无页面错误 |
 | 100k 冷扫描 | 最佳 7.21 s（连续 7.2–7.6 s）：100,020 文件 / 19 岛屿 / 20,038 栈 / 393,167 边 / errors 0 |
 | 100k 浏览器视图 | 真实 100k 图 112 fps fit-all / 149 fps focused / 20 MB VRAM；合成 100k 图 135 fps / 20 MB；demo 165 fps / 20 MB |
 | 500k 合成视图（WebGPU） | 新构建 fit-all 86.8 fps / mid-zoom 140.9 fps / focused 159.8 fps / min-zoom 78.2 fps；旧 v1.1.0 对照 82.8 / 85.1 / 101.6 / 85.2 fps；实例缓冲 24 MB，GPU 缓冲合计约 44 MB |
-| 安全审计 | 非回环 Host/Origin 403；导入越界路径 400；raw/thumbnail/open/archive/restore/atlas 规范化路径校验；Windows 打开文件改用 explorer |
+| 1M 合成视图（WebGPU） | fit-all 80.5 fps / mid-zoom 152.4 fps / focused 163.4 fps / min-zoom 85 fps；注入 46.9 ms；实例缓冲 48 MB |
+| 500k Canvas2D 回退 | fit-all/min-zoom 跳过 <2px 卡片（97.7 / 123.8 fps 背景）；mid-zoom 2.8 fps（约 2 万张卡片逐个绘制）；focused 154.4 fps |
+| 安全审计 | 非回环 Host/Origin 403；导入越界路径 400；raw/thumbnail/open/archive/restore/atlas 规范化路径校验；Windows 打开文件改用 explorer；页面 meta CSP（default-src self / script-src self / object-src none / frame-src none） |
 | 无障碍 | 画布/搜索/小地图/对话框 ARIA 与 aria-live；快捷键/导入/归档浮层焦点陷阱与归还；7 项 E2E 断言通过 |
 | watcher 增量 <50 ms | 最终 release daemon：冷态首次 create 10.9–12.5 ms；热态 create 10.3 ms / modify 0.11–0.15 ms / delete 1.1–2.2 ms |
 | 零侵入 | `demo_data` 120 文件扫描前后 SHA-256 变更 0 |
@@ -206,9 +208,9 @@ python scripts/package_release.py
 ## 已知限制
 
 - 100k 冷扫描耗时受 Windows Defender 抖动影响；CI 基准在 Linux 运行，结果不可直接与 Windows 对照。
-- 看片台已完成 500k WebGPU 合成压测与 CPU 视口裁剪/亚像素保护；1M 规模、500k Canvas2D 回退压测与更激进的采样 LOD 尚未实现。
+- 看片台已完成 500k/1M WebGPU 合成压测与 CPU 视口裁剪/亚像素保护；500k Canvas2D 回退在 mid-zoom（约 2 万卡片）仅 2.8 fps，fit-all 会跳过 <2px 卡片；更激进的采样 LOD 尚未实现。
 - 桌面壳暂无自动更新/版本检查；归档事务 diff 预览尚未实现；拓扑 JSON 导入 UI 已在第二阶段实现。
-- 安全残余：本地 HTTP API 仍无 token（依赖回环 + Host/Origin 守卫）；Tauri `security.csp` 仍为 `null`；部分 store 错误可能携带路径。
+- 安全残余：本地 HTTP API 仍无 token（依赖回环 + Host/Origin 守卫）；Tauri `security.csp` 仍为 `null`（页面 meta CSP 已生效）；部分 store 错误可能携带路径。
 - 无障碍已补 ARIA/焦点陷阱/焦点可见样式，但未做完整 WCAG 逐项审查与屏幕阅读器实测。
 - CI 在 Linux 上对 Tauri 做 `cargo check`（使用占位资源）；Windows 安装包构建需本地执行。
 - 发布二进制与安装包位于工作区 `../release/`，不随源码仓库提交。
@@ -228,6 +230,8 @@ python scripts/package_release.py
 - **v1.1.1 · 安全加固**：移除 permissive CORS，Host/Origin 回环守卫，导入/归档/还原/缩略图/raw/open/atlas 规范化路径校验，Windows 打开文件改用 explorer；daemon 测试增至 7 项。
 - **v1.1.1 · 无障碍**：画布/搜索/小地图/对话框 ARIA、aria-live、三个浮层焦点陷阱与归还、focus-visible；E2E 新增 7 项断言，总数 49/49。
 - **v1.1.1 · 性能与桌面**：500k 合成压测脚本；WebGPU CPU 视口裁剪使 mid-zoom 85.1→140.9 fps、focused 101.6→159.8 fps，fit-all 82.8→86.8 fps；验证 Tauri 关闭窗口回收子 daemon；发布 `v1.1.1`。
+- **v1.1.2 · 公开与自动发布**：仓库公开、Git 历史清理个人路径/邮箱；`ci.yml` 增加 `workflow_dispatch` 与 `contents: read`；`release.yml` 现场生成干净 `demo.db` 并自动发布 12 个资产；`package_release.py` 强制 UTF-8 修复 Windows Runner 编码；CI 绿灯、`v1.1.2` 自动发布成功。
+- **v1.1.3 · CSP 与更大规模**：页面 meta CSP 生效且无 CSP 错误（E2E 50/50）；新增 1M WebGPU 与 500k Canvas2D 回退压测数据（1M fit 80.5 / mid 152.4 / focused 163.4 fps；Canvas2D mid 2.8 fps）；发布 `v1.1.3`。
 
 ## 目录
 

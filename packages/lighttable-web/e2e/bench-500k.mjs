@@ -11,6 +11,11 @@ const browser = await chromium.launch({
   args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan'],
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+if (process.env.LINEAGEFS_FORCE_CANVAS2D === '1') {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+  });
+}
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(base + '/', { waitUntil: 'networkidle', timeout: 30000 });
@@ -81,7 +86,7 @@ async function sampleCamera(label, x, y, zoom) {
 }
 
 const worldW = 999 * 110 + 96;
-const worldH = 499 * 90 + 72;
+const worldH = (Math.ceil(count / 1000) - 1) * 90 + 72;
 const cx = worldW / 2;
 const cy = worldH / 2;
 const fitZoom = Math.max(0.015, Math.min((1440 - 160) / worldW, (900 - 160) / worldH));

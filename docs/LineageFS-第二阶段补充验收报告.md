@@ -112,3 +112,21 @@ E2E 从 42 项扩至 **49 项**，新增：
 - 更激进的 LOD（如远缩放时以点/采样绘制代替全部卡片）未实现；当前策略是“视口裁剪 + 亚像素保护”，保证不误隐藏可见卡片。
 - Tauri CSP 收紧、本地 API token 鉴权、归档错误信息去路径化可作为后续安全迭代。
 - GitHub Actions 账单恢复后应重新触发 CI/Release workflow 复核 `v1.1.1`。
+
+
+## 8. 后续补充（v1.1.2 / v1.1.3）
+
+### 8.1 公开仓库与自动发布（v1.1.2）
+
+- 仓库转为 public；Git 当前树与完整历史清理 `C:/Users/ASUS` / `C:\Users\ASUS` 个人路径（替换为 `C:/Users/user` / `C:\Users\user`），作者/提交者/标签作者邮箱统一为 `Deckard <xyykmkefke@users.noreply.github.com>`。
+- 公开前扫描当前树与全部历史：未发现令牌、私钥、`.env`、凭据文件或密码/API key 赋值；无 Actions secrets / deploy keys / webhooks / variables。
+- `ci.yml` 在公开后标准 Runner 通过（rust / web / tauri-check）；`release.yml` 在 `v1.1.2` 标签自动构建并发布 12 个资产（12m48s），包含现场生成的干净 `demo.db` 与 22 条 `SHA256SUMS.txt`。
+- 修复 `package_release.py` Windows cp1252 中文输出异常；尝试的 `macos-latest` job 因 GitHub arm64 Runner 容量 15 分钟无法分配而移除。
+- 下载抽检 `SHA256SUMS.txt` / `demo.db` / `lineagefs-daemon.exe` / `lineagefs-desktop.exe`：`sha256sum -c --ignore-missing` 全部 OK；二进制无 `Users.ASUS` 路径；`demo.db` 路径为 CI Runner 路径。
+
+### 8.2 CSP 与更大规模压测（v1.1.3）
+
+- 页面增加 meta CSP（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-src 'none'`）；E2E 新增 `no-csp-errors`，总数 **50/50 通过**。
+- 1M WebGPU 合成压测（1,000,000 实例 / 48 MB 实例缓冲）：fit-all 80.5 fps / mid-zoom 152.4 fps / focused 163.4 fps / min-zoom 85 fps；注入 46.9 ms。
+- 500k Canvas2D 回退：fit-all/min-zoom 跳过 <2px 卡片（97.7 / 123.8 fps 背景）；mid-zoom 约 2 万卡片 2.8 fps；focused 154.4 fps；已记录为已知限制。
+- 发布 `v1.1.3`：标签触发 Release workflow 自动构建与发布。

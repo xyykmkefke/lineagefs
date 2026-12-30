@@ -17,7 +17,9 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const pageErrors = [];
+const consoleErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message));
+page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
 
 await page.goto(base + '/', { waitUntil: 'networkidle', timeout: 30000 });
 await page.waitForFunction(() => window.__lineagefs && window.__lineagefs.files.size > 0, null, { timeout: 30000 });
@@ -326,6 +328,7 @@ await page.keyboard.press('Escape');
 await page.waitForTimeout(120);
 assert('a11y-archive-focus-restore', await page.evaluate(() => document.activeElement?.id === 'btn-archive-history'));
 
+assert('no-csp-errors', !consoleErrors.some((t) => t.includes('Content Security Policy')), consoleErrors.filter((t) => t.includes('Content Security Policy')).slice(0, 2).join('; '));
 assert('no-page-errors', pageErrors.length === 0, pageErrors.slice(0, 2).join('; '));
 await browser.close();
 const failed = results.filter((r) => !r.ok);
