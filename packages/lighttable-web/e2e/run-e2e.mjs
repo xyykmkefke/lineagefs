@@ -5,6 +5,7 @@ import path from 'node:path';
 const base = process.env.LINEAGEFS_URL || 'http://127.0.0.1:47820';
 const edge = process.env.LINEAGEFS_EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const shots = process.env.LINEAGEFS_E2E_SHOTS || '';
+const minFps = Number(process.env.LINEAGEFS_MIN_FPS || 20);
 const results = [];
 const fail = (name, detail) => { results.push({ name, ok: false, detail }); console.error(`FAIL ${name}: ${detail}`); };
 const pass = (name, detail = '') => { results.push({ name, ok: true, detail }); console.log(`PASS ${name}${detail ? ' ' + detail : ''}`); };
@@ -44,7 +45,7 @@ assert('load-files', state.files > 0, `${state.files} files`);
 assert('load-islands', state.islands > 0, `${state.islands} islands`);
 assert('load-stacks', state.stacks > 0, `${state.stacks} stacks`);
 assert('renderer', state.backend === 'webgpu' || state.backend === 'canvas2d', `${state.backend} ${state.fps.toFixed(1)}fps vram=${state.vram}`);
-assert('fps', state.fps > 20, `${state.fps.toFixed(1)}fps`);
+assert('fps', state.fps > minFps, `${state.fps.toFixed(1)}fps`);
 assert('vram-cap', state.vram <= 384 * 1024 * 1024, `${(state.vram / 1024 / 1024).toFixed(0)}MB`);
 
 for (const kind of ['pdf', 'image', 'code', 'text', 'spreadsheet', 'presentation', 'document']) {

@@ -159,3 +159,20 @@ E2E 从 42 项扩至 **49 项**，新增：
 - 发现并修复 1 项 critical：归档筛选按钮 `role="tab"` 缺少 `role="tablist"` 父级（`aria-required-parent`）；`#archive-filters` 增加 `role="tablist" aria-label="归档状态筛选"`。
 - 复测：初始页 22 passes / 0 violations；快捷键帮助 22 / 0；导入对话框 22 / 0；归档历史 24 / 0；`TOTAL_VIOLATIONS=0`。
 - E2E 保持 50/50 通过；发布 `v1.1.7`。
+
+### 8.7 E2E CI、API token、错误脱敏、WebGPU LOD 与发布清理（v1.1.8）
+
+- **E2E 接入 CI**：`.github/workflows/ci.yml` 新增 `e2e` job（`windows-latest`）：构建 Web dist、debug daemon 与 demo 数据，`scan` 后启动 `127.0.0.1:47820` daemon，等待 `/api/health` 就绪，以 `LINEAGEFS_FORCE_CANVAS2D=1` 运行 50 项 E2E，结束时清理 daemon。另新增 `macos` job（`macos-15-intel`）执行 `cargo check --workspace` 与 core/store 测试。
+- **本地 API token**：`guard_local_request` 对所有 `POST /api/*` 校验 `X-LineageFS-Token`，值来自 `/api/health` 的 `ws_token`，使用 `constant_time_eq` 常量时间比较；缺失/错误 token 返回 401 JSON。`api.ts` 在 `getHealth` 记录 token，`postJson` 自动附带；E2E 直连 `/api/archive` 的 POST 同步带 token。集成测试新增 `post_requires_matching_api_token`（缺失 401 / 错误 401 / 正确 200）。
+- **错误路径脱敏**：新增 `redact_roots` / `redact_error`，对 handler 错误响应、indexer `index_error` 事件与导入越界提示脱敏，挂载根路径（含大小写/斜杠变体）替换为 `<root>`；导入越界提示不再回显具体路径。新增单元测试 `redact_roots_hides_mounted_root_variants`。
+- **WebGPU 采样 LOD**：`updateCulling` 对屏幕尺寸 `<2.2px` 的卡片按 1/4 采样（`i & 3 == 0`），`<1.2px` 仍跳过；500k fit-all 103.7 fps / min-zoom 102.2 fps，1M fit-all 100.7 fps / min-zoom 124.0 fps（本机 debug daemon + headless Edge，注入 41.2 / 93.7 ms，VRAM 20 MB 指标不变；实例/裁剪缓冲另计 24 / 48 MB）。
+- **旧 release 资产清理**：通过 GitHub API 删除 `v1.0.0` / `v1.1.0` / `v1.1.1` 全部 36 个旧资产（含本地构建路径的 Windows 二进制与 `demo.db`，非密钥），保留 release 历史并在正文追加说明：请使用最新 Release（v1.1.2 起均为干净 CI 自动构建产物）。
+- **验证**：`cargo test -p lineagefs-daemon --lib --tests` 通过（lib 1 + incremental 2 + server_api 6）；`npm run build` 通过；E2E WebGPU 50/50、Canvas2D 50/50 通过；`npm run a11y` 0 violations；`curl POST /api/import/topology` 无 token 返回 401；500k/1M 压测无页面错误。
+- **本地 release 同步**：待 v1.1.8 Release workflow 完成后从 CI 资产同步 `release/`、重新扫描本地 `demo.db`、`sha256sum -c` 并重启 47820 demo（以最新 CI 产物替代 v1.1.7，避免重复同步）。
+
+### 8.8 CI 验证与本地 release 同步（v1.1.8 收尾）
+
+- `v1.1.8` 首次 CI（run 52724685044）：`rust` / `web` / `tauri-check` / `macos`（`macos-15-intel`，3m44s）全部通过；`e2e` job 49/50 通过，唯一失败为 headless 软件 Canvas2D 初始帧率 15.6 fps 低于本地 20 fps 断言。
+- 为 CI 增加 `LINEAGEFS_MIN_FPS` 环境变量（默认仍为 20，本地 E2E 门槛不变；CI `e2e` job 设为 10），其余 49 项断言与本地完全一致；修复后重推 main 验证 CI 转绿。
+- `v1.1.8` Release workflow（run 52724684929）在标准 `windows-latest` Runner 自动构建并发布 12 个资产（11m59s）。
+- 本地 `release/` 从 v1.1.8 CI 干净产物同步，重新扫描本地 `demo.db`，`sha256sum -c` 校验通过，并重启 `http://127.0.0.1:47820/` demo。

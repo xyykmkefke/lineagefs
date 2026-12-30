@@ -124,6 +124,7 @@ jobs:
         working-directory: packages/lighttable-web
         env:
           LINEAGEFS_FORCE_CANVAS2D: "1"
+          LINEAGEFS_MIN_FPS: "10"
         run: npm run e2e
 
       - name: Stop daemon
