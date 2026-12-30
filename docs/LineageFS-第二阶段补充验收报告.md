@@ -118,7 +118,7 @@ E2E 从 42 项扩至 **49 项**，新增：
 
 ### 8.1 公开仓库与自动发布（v1.1.2）
 
-- 仓库转为 public；Git 当前树与完整历史清理 `C:/Users/ASUS` / `C:\Users\ASUS` 个人路径（替换为 `C:/Users/user` / `C:\Users\user`），作者/提交者/标签作者邮箱统一为 `Deckard <xyykmkefke@users.noreply.github.com>`。
+- 仓库转为 public；Git 当前树与完整历史清理原 Windows 用户目录路径（替换为 `C:/Users/user` / `C:\Users\user`），作者/提交者/标签作者邮箱统一为 `Deckard <xyykmkefke@users.noreply.github.com>`。
 - 公开前扫描当前树与全部历史：未发现令牌、私钥、`.env`、凭据文件或密码/API key 赋值；无 Actions secrets / deploy keys / webhooks / variables。
 - `ci.yml` 在公开后标准 Runner 通过（rust / web / tauri-check）；`release.yml` 在 `v1.1.2` 标签自动构建并发布 12 个资产（12m48s），包含现场生成的干净 `demo.db` 与 22 条 `SHA256SUMS.txt`。
 - 修复 `package_release.py` Windows cp1252 中文输出异常；尝试的 `macos-latest` job 因 GitHub arm64 Runner 容量 15 分钟无法分配而移除。
