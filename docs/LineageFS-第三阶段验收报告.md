@@ -58,11 +58,14 @@
 - 版本统一 `1.1.10`（Cargo workspace、Tauri Cargo/conf、npm package/lock、安装包名 `LineageFS_1.1.10_x64-setup.exe` / `LineageFS_1.1.10_x64_en-US.msi`）。
 - 文档更新：README、CHANGELOG、`scripts/release_README.txt`、人工无障碍验收清单、本报告、第三阶段计划状态。
 - 本地验证：`scripts/check.sh`（`LINEAGEFS_SKIP_E2E=1`）、`cargo check --workspace`、`npm ci --dry-run`、E2E WebGPU/Canvas2D 60/60、a11y strict 0/0/0、500k/1M 压测。
-- 提交前使用 `git filter-repo --mailmap` 清理提交身份，推送 main，等待 CI 全绿后推送 tag `v1.1.10`；Release workflow 构建 12 个资产并通过发布前校验；本地运行 `scripts/sync_local_release.py --version 1.1.10` 同步 release、重扫 demo.db、重启 47820，并复验发布产物 E2E/a11y。
+- 提交前使用 `git filter-repo --mailmap` 清理提交身份（提交 `3eec845`），推送 main；main CI run `52800278677` **6/6 全绿**（rust / web / tauri-check / macos / e2e / desktop-smoke，macOS 已运行 core/store/daemon 测试）。
+- 推送 tag `v1.1.10` 触发 Release workflow run `52805236669`，`Resolve and verify release version`、`Validate release artifacts`（`sha256sum -c` + `validate_release.py`）全部通过；GitHub Release `v1.1.10` 非草稿，**12 个资产**：`LineageFS_1.1.10_x64-setup.exe`、`LineageFS_1.1.10_x64_en-US.msi`、`LineageFS-portable-win64.zip`、`lineagefs-daemon.exe`、`lineagefs-desktop.exe`、`lighttable-web-dist.zip`、`demo_data.zip`、`demo.db`、`SHA256SUMS.txt`、`README.txt`、`LICENSE`、`CHANGELOG.md`。
+- 本地运行 `scripts/sync_local_release.py --version 1.1.10`：下载 11 个资产并通过上游 SHA256SUMS 校验；清理旧版 1.1.9 安装包；解包 web dist 与 demo_data（120 文件、保留时间戳）；release daemon 重扫 demo.db（120 文件 / 4 岛屿 / 24 栈 / 436 边 / errors 0）；同步 11 份文档；生成 145 条 `SHA256SUMS.txt`；`validate_release.py` 通过（`daemon --version: lineagefs-daemon 1.1.10`、`daemon doctor: OK`、6 个二进制/条目 0 路径泄漏）；自动停止旧 47820 进程并启动 v1.1.10 demo daemon，健康 `120 文件 / 4 岛屿 / 24 栈 / 436 边`。
+- 发布产物复验：`release/lineagefs-daemon.exe --version` 输出 `1.1.10`；`doctor` ok=true / errors=[] / warnings=[]；`sha256sum -c SHA256SUMS.txt` 145 条全部 OK；47820 无 token GET `/api/meta` 401，health 200 且下发 `HttpOnly; SameSite=Strict` cookie；用发布产物（release daemon + release lighttable-web-dist）在临时目录/端口复测 E2E WebGPU **60/60**、Canvas2D **60/60**、a11y `TOTAL_VIOLATIONS=0` / `AX_TREE_FAILURES=0` / `MOTION_FAILURES=0`。
 
 ## Block 8：缓冲、清理与后续
 
 - 修复 Block 1–6 过程中发现的问题（归档审计历史 restored 误报、归档预览焦点回退、重复 E2E 对同一 daemon 的审计一致性）。
-- 清理 `~/.capy/work/` 临时目录（保留 prepublic backup bundle 与 mailmap）。
+- 清理 `~/.capy/work/` 临时目录（保留 prepublic backup bundle 与 mailmap）；本地 release 保持 v1.1.10 且 `validate_release.py` 通过，47820 运行 v1.1.10 demo daemon。
 - 仍待人工：Narrator/NVDA 听测（清单见 `LineageFS-人工无障碍验收清单.md`，含新增 J 项）；完整 WCAG 逐项人工审查。自动化 axe/AX/reduced-motion/E2E 已全部通过。
 - 后续建议：将 release 校验脚本扩展为可选签名/SBOM；在真实大语料上复测归档审计与 doctor；继续评估 Canvas2D 更大规模与 WebGPU 交互流畅度。
