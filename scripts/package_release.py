@@ -1,8 +1,14 @@
+import sys
 from pathlib import Path
 import hashlib
 import os
 import shutil
 import zipfile
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 proj = Path(__file__).resolve().parents[1]
 root = Path(os.environ.get("LINEAGEFS_WORKSPACE", proj.parent))

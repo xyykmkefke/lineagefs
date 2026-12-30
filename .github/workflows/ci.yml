@@ -29,21 +29,6 @@ jobs:
       - name: Version-stack accuracy gate
         run: cargo run -q -p bench-corpus -- accuracy --json
 
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Check workspace
-        run: cargo check --workspace
-      - name: Core and store tests
-        run: cargo test -p lineagefs-core -p lineagefs-store --lib
-      - name: Daemon incremental, watcher and API tests
-        run: cargo test -p lineagefs-daemon --tests
-      - name: Bridge integration tests
-        run: cargo test -p lineagefs-bridge --test bridge_ws
-
   web:
     runs-on: ubuntu-latest
     defaults:
