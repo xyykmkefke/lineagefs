@@ -177,3 +177,13 @@ E2E 从 42 项扩至 **49 项**，新增：
 - 第二次 CI（run 52728324568）E2E 仍因 3.9 fps 失败；设为 1 后第三次 CI（run 52733238911）5 个 job 全部通过，但后续 docs 提交的 run 52735397177 出现 `context-menu: 0 items` 偶发（低帧率下相机动画未结束导致右键命中漂移）。已让 E2E 等待 `camera.animating=false` 与菜单可见，重推 main 复验。
 - `v1.1.8` Release workflow（run 52724684929）在标准 `windows-latest` Runner 自动构建并发布 12 个资产（11m59s）。
 - 本地 `release/` 从 v1.1.8 CI 干净产物同步，重新扫描本地 `demo.db`，`sha256sum -c` 校验通过，并重启 `http://127.0.0.1:47820/` demo（健康 `120 / 4 / 24 / 436`，POST 无 token 返回 401）。
+
+### 8.9 归档/还原 diff 预览、版本对齐、CI 补强与 Canvas2D 优化（v1.1.9）
+
+- **归档/还原 diff 预览**：`lineagefs-core` 新增 `ArchivePreview` / `RestorePreview` 模型；store 新增 `preview_archive_old_versions`（按确定性 `archive_target_path` 计算目标路径，保证与实际归档一致）与 `preview_restore_archive`（读取事务、移动列表、归档/原路径存在性与大小）；daemon 新增只读 `GET /api/archive/preview?stack_id=` 与 `GET /api/restore/preview?transaction_id=`（路径根校验、错误脱敏）；Web 新增 `#archive-preview` 确认对话框（版本栈、HEAD、数量、总大小、文件清单、原始→归档路径、缺失禁用确认）与还原确认条内嵌差异列表（归档→原路径、大小、归档缺失/原路径占用标记并禁用确认）。E2E 归档种子改走 UI 预览确认流程，新增 `archive-preview` / `archive-preview-cancel` / `archive-preview-confirm` / `archive-restore-preview`，总数 **54/54**（WebGPU 与 Canvas2D 均通过）。
+- **版本号统一**：Cargo workspace、Tauri 配置与 Cargo.lock、npm package/lock 统一为 `1.1.9`；`package_release.py` 与 `release.yml` 的安装包名同步为 `LineageFS_1.1.9_x64-setup.exe` / `LineageFS_1.1.9_x64_en-US.msi`；`lineagefs-daemon --version` 输出 1.1.9。
+- **CI 补强**：`e2e` job 在 daemon 启动后追加 `LINEAGEFS_A11Y_STRICT=1 npm run a11y`；新增 `desktop-smoke` job（`windows-latest`：构建 debug daemon + Tauri 桌面壳，启动后等待 `/api/health`，`CloseMainWindow()` 后断言桌面壳退出、端口 47831 不再监听）。`a11y-audit.mjs` 扩展为 5 个界面 axe 审计（新增归档预览对话框）并增加 Chromium Accessibility Tree 断言：`TOTAL_VIOLATIONS=0`、`AX_TREE_FAILURES=0`。
+- **人工无障碍清单**：新增 `LineageFS-人工无障碍验收清单.md`（同步 `docs/`），覆盖初始地标、搜索键盘、快捷键、导入、归档历史/还原、归档预览、QuickLook、画布替代路径、Tauri 桌面壳 9 组 Narrator 听测项与记录表；自动化无法替代真实语音听测，该清单仍待人工执行。
+- **Canvas2D mid-zoom 优化**：渲染循环内联投影计算（避免每卡片 `worldToScreen` 数组分配）、缓存背景径向渐变、dense 场景（>2000 实例）对 `<10px` 卡片 1/2 采样、`<5px` 卡片 1/4 采样（demo 小图不触发）。500k 同机对照（debug daemon + headless Edge）：fit-all 40.9 → 43.8 fps、mid-zoom 16.5 → 32.6 fps（约 2×）、focused 109.7 → 139.6 fps、min-zoom 18.1 → 41.8 fps；无页面错误。
+- **Rust 测试**：store 3 项（含预览断言与目标路径一致）；daemon 11 项（lib 1 + incremental 2 + server_api 8，新增 `archive_and_restore_preview_roundtrip`、`archive_error_redacts_mounted_root`）；store 归档/还原错误补充路径上下文，daemon 返回前脱敏为 `<root>`。
+- **本地验证**：`cargo check --workspace` 0 warning；`npm ci --dry-run` 通过；`npm run build` 通过；E2E WebGPU 54/54、Canvas2D 54/54；`LINEAGEFS_A11Y_STRICT=1 npm run a11y` 0 violations / 0 AX failures；500k Canvas2D 压测无错误。

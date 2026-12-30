@@ -2,6 +2,31 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.9 — 2026-12-30
+
+### Added
+
+- 归档/还原 diff 预览：store 新增 `preview_archive_old_versions` / `preview_restore_archive`；daemon 新增 `GET /api/archive/preview?stack_id=` 与 `GET /api/restore/preview?transaction_id=`（只读、路径根校验、错误脱敏）；Web 新增“确认归档旧版本”对话框（摘要 + 文件清单 + 大小 + 原始/目标路径 + 缺失禁用确认）与还原确认条内嵌路径变化/大小/冲突预览。
+- 版本号统一为 `1.1.9`：Cargo workspace、Tauri 配置与 Cargo.lock、npm package/lock、安装包文件名 `LineageFS_1.1.9_x64-setup.exe` / `LineageFS_1.1.9_x64_en-US.msi` 与 release workflow 同步。
+- CI：`e2e` job 在 daemon 启动后追加 `LINEAGEFS_A11Y_STRICT=1 npm run a11y`；新增 `desktop-smoke` job（`windows-latest` 构建 debug daemon + Tauri 桌面壳，启动后验证 `/api/health`，发送窗口关闭并断言子 daemon 回收/端口释放）。
+- 无障碍：`a11y-audit.mjs` 增加归档预览对话框审计与 Chromium Accessibility Tree 断言（画布/搜索/归档历史/快捷键/归档预览 dialog/确认按钮），输出 `AX_TREE_FAILURES`；新增 `LineageFS-人工无障碍验收清单.md`（Narrator 逐项听测清单）。
+- 归档/还原 store 错误补充路径上下文（`failed to create archive directory ...` / `failed to move ... to ...` / `failed to restore ... to ...`），经 daemon `redact_roots` 脱敏为 `<root>`。
+
+### Changed
+
+- Canvas2D 优化：渲染循环内联 `worldToScreen` 计算避免每卡片数组分配、缓存背景径向渐变、dense 场景（>2000 实例）对 `<10px` 卡片 1/2 采样、`<5px` 卡片 1/4 采样（demo 小图不触发）；500k Canvas2D 同机对照：mid-zoom 16.5 → 32.6 fps（约 2×）、fit-all 40.9 → 43.8、focused 109.7 → 139.6、min-zoom 18.1 → 41.8 fps（本机 debug daemon + headless Edge）。
+- E2E 增至 **54 项**：新增 `archive-preview` / `archive-preview-cancel` / `archive-preview-confirm` / `archive-restore-preview`；归档种子改走 UI 预览确认流程，还原确认等待预览加载后再点击。
+
+### Fixed
+
+- 归档目标文件重名时改用确定性后缀（`__1`、`__2`…），使预览 `target_path` 与实际归档路径一致。
+
+### Tests
+
+- store 3 项（含归档/还原预览与目标路径一致性断言）；daemon 11 项（lib 1 + incremental 2 + server_api 8：新增 `archive_and_restore_preview_roundtrip`、`archive_error_redacts_mounted_root`）；core 24 / gpu 4 / bridge 3。
+- E2E WebGPU 54/54、Canvas2D 54/54；a11y：初始页 + 快捷键/导入/归档历史/归档预览 5 个界面 `TOTAL_VIOLATIONS=0`、`AX_TREE_FAILURES=0`。
+- `cargo check --workspace` 0 warning；`npm ci --dry-run` 通过。
+
 ## v1.1.8 — 2026-12-30
 
 ### Added

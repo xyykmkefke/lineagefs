@@ -15,9 +15,14 @@ const browser = await chromium.launch({
   args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-features=Vulkan'],
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, bypassCSP: true });
+if (process.env.LINEAGEFS_FORCE_CANVAS2D === '1') {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true });
+  });
+}
 const cdp = await page.context().newCDPSession(page);
 await page.goto(base + '/', { waitUntil: 'networkidle', timeout: 30000 });
-await page.waitForFunction(() => window.__lineagefs && window.__lineagefs.files.size > 0, null, { timeout: 30000 });
+await page.waitForFunction(() => window.__lineagefs && window.__lineagefs.files.size > 0, null, { timeout: 60000, polling: 250 });
 await page.waitForTimeout(1200);
 
 async function audit(label) {
@@ -91,9 +96,9 @@ await page.evaluate(async () => {
   const oldId = stack.member_file_ids.find((id) => id !== stack.head_file_id);
   if (oldId != null) await app.selectFile(oldId);
 });
-await page.waitForSelector('[data-action="archive"]', { timeout: 8000 });
+await page.waitForSelector('[data-action="archive"]', { timeout: 15000 });
 await page.locator('[data-action="archive"]').first().click();
-await page.waitForFunction(() => document.querySelectorAll('.archive-preview-move').length > 0, null, { timeout: 8000, polling: 100 });
+await page.waitForFunction(() => document.querySelectorAll('.archive-preview-move').length > 0, null, { timeout: 15000, polling: 250 });
 results.archivePreview = await audit('archive preview dialog');
 const previewAx = await axSnapshot();
 assertAx('archive-preview', previewAx, [

@@ -28,8 +28,17 @@ Quick start
 
 v1.1.9 highlights
 -----------------
+- Archive/restore diff preview: GET /api/archive/preview?stack_id= and GET /api/restore/preview?transaction_id=; Web "确认归档旧版本" dialog shows moves, sizes, original -> .lineage_archive paths and disables confirm when files are missing; restore confirmation embeds archived -> original path/size/conflict preview.
+- Version alignment: Cargo workspace, Tauri config/lock, npm package/lock and installer names are now 1.1.9 (LineageFS_1.1.9_x64-setup.exe / LineageFS_1.1.9_x64-en-US.msi).
+- CI: e2e job now also runs axe-core + Chromium AX tree checks (LINEAGEFS_A11Y_STRICT=1); new desktop-smoke job builds the debug Tauri shell, starts the daemon, closes the window and asserts daemon reclaim/port release; E2E increased to 54 checks.
+- Canvas2D: inlined projection math, cached background gradient and dense-scene 1/2 (<10px) + 1/4 (<5px) sampling; 500k mid-zoom 16.5 -> 32.6 fps, min-zoom 18.1 -> 41.8 fps (same-machine debug daemon + headless Edge).
+- Accessibility: new archive preview dialog audit; AX tree assertions (canvas/search/archive history/help/archive preview dialog/confirm button) 0 failures; manual Narrator checklist in docs.
+- Store archive errors include path context and are redacted to <root> by the daemon; deterministic archive target suffixes keep preview target_path equal to actual archived_path.
+
+v1.1.8 highlights (retained)
+----------------------------
 - Security: all POST /api/* mutations require X-LineageFS-Token (value from GET /api/health ws_token); missing/wrong token returns 401. Error responses and index_error events redact mounted root paths to <root>; import path-outside-roots no longer echoes the path.
-- CI: new windows-latest e2e job runs the 50-check Canvas2D fallback suite against a freshly built daemon and demo corpus (fps floor 1 under headless software rendering); new macos-15-intel job runs cargo check --workspace + core/store tests.
+- CI: windows-latest e2e job runs the Canvas2D fallback suite against a freshly built daemon and demo corpus (fps floor 1 under headless software rendering); macos-15-intel job runs cargo check --workspace + core/store tests.
 - Performance: WebGPU tiny-card sampling LOD (1/4 sampling for cards <2.2px) lifts 500k/1M fit-all and min-zoom; 500k fit 103.7 / min 102.2 fps, 1M fit 100.7 / min 124.0 fps (local debug daemon + headless Edge).
 - Release hygiene: old v1.0.0/v1.1.0/v1.1.1 assets with local build paths removed; release notes point to CI-built assets from v1.1.2 onward.
 
@@ -54,11 +63,11 @@ Notes
 - Watcher: cold first create 10.9-12.5ms, hot create 10.3ms / modify 0.11-0.15ms / delete 1.1-2.2ms; all <50ms.
 - 100k cold scan: optimized best 7.21s (consecutive 7.2-7.6s), under the 8s target; Desktop first run was 109.3s and Defender can still push analyze up to 59s in some runs. See the top-level acceptance report.
 - Browser 100k view (real 100,020-file graph, Edge WebGPU BC7 4096²): 2.65s load, 112fps fit-all, 149fps focused, 20MB VRAM.
-- Archive history: top-bar 归档历史 lists transactions, supports status filters, full detail, restore confirmation and restore; /api/archive/history.
+- Archive history: top-bar 归档历史 lists transactions, supports status filters, full detail, restore confirmation (with diff preview) and restore; /api/archive/history, /api/archive/preview, /api/restore/preview.
 - Desktop startup failure error page: if 127.0.0.1:47820 is not reachable within 3.6s the shell shows a Chinese diagnostic page (screenshots/18-tauri-error-page.png).
 - MSI installer verified: silent per-user install (ALLUSERS=2 MSIINSTALLPERUSER=1 for non-admin shells), installed app starts its bundled daemon and loads the light table (screenshots/19-msi-installed-window.png).
 - /api/meta?compact=1 omits the edge list and returns edge_count (35.7MB vs 114.6MB for the real 100k graph).
 - --no-diff (with --no-watch) serves an existing DB snapshot without diffing roots on startup.
 - API auth: POST mutations require X-LineageFS-Token; GET reads remain protected by loopback bind + Host/Origin guard.
 - Release assets from v1.1.2 onward are built and published by GitHub Actions; v1.0.0/v1.1.0/v1.1.1 old assets were removed (release history retained with note).
-- Still manual/deferred: human screen-reader walkthrough and full manual WCAG review.
+- Still manual/deferred: human screen-reader walkthrough (see docs/LineageFS-人工无障碍验收清单.md) and full manual WCAG review; automated axe/AX/E2E checks pass.

@@ -124,6 +124,7 @@ jobs:
         working-directory: packages/lighttable-web
         env:
           LINEAGEFS_A11Y_STRICT: "1"
+          LINEAGEFS_FORCE_CANVAS2D: "1"
         run: npm run a11y
 
       - name: Run E2E suite (Canvas2D fallback)
