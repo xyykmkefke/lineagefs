@@ -39,7 +39,13 @@ fn test_state_with_roots(roots: Vec<std::path::PathBuf>) -> Arc<AppState> {
 
 async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
     let resp = app
-        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("x-lineagefs-token", "test-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     let status = resp.status();
@@ -350,4 +356,116 @@ async fn archive_error_redacts_mounted_root() {
     assert!(message.contains("<root>"), "{message}");
     let root_str = root.to_string_lossy().to_ascii_lowercase();
     assert!(!message.to_ascii_lowercase().contains(&root_str), "{message}");
+}
+
+
+#[tokio::test]
+async fn archive_audit_and_export_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let p1 = dir.path().join("note_v1.md");
+    let p2 = dir.path().join("note_v2.md");
+    std::fs::write(&p1, b"v1").unwrap();
+    std::fs::write(&p2, b"v2").unwrap();
+    let app = build_router(test_state_with_roots(vec![dir.path().to_path_buf()]));
+    let (status, imported) = post_json(app.clone(), "/api/import/topology", topology_with_paths(&[p1, p2])).await;
+    assert_eq!(status, StatusCode::OK, "{imported}");
+    let (status, archived) = post_json(app.clone(), "/api/archive", serde_json::json!({"stack_id": 1})).await;
+    assert_eq!(status, StatusCode::OK, "{archived}");
+
+    let (status, audit) = get_json(app.clone(), "/api/archive/audit").await;
+    assert_eq!(status, StatusCode::OK, "{audit}");
+    assert_eq!(audit["ok"], true);
+    assert_eq!(audit["committed"], 1);
+    assert_eq!(audit["total_moves"], 1);
+
+    let (status, exported) = get_json(app.clone(), "/api/archive/export?format=json").await;
+    assert_eq!(status, StatusCode::OK, "{exported}");
+    assert_eq!(exported["format"], "lineagefs-archive-audit/v1");
+    assert_eq!(exported["transactions"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(exported["audit"]["ok"], true);
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/archive/export?format=markdown")
+                .header("x-lineagefs-token", "test-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get("content-type").and_then(|v| v.to_str().ok()), Some("text/markdown; charset=utf-8"));
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let md = String::from_utf8_lossy(&bytes);
+    assert!(md.contains("# LineageFS 归档审计报告"), "{md}");
+    assert!(md.contains("note_v1.md"), "{md}");
+
+    let (status, _) = get_json(app, "/api/archive/export?format=xml").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+
+#[tokio::test]
+async fn get_requires_token_and_accepts_cookie_header_or_query() {
+    let app = build_router(test_state());
+    let no_token = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/meta?compact=1").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(no_token.status(), StatusCode::UNAUTHORIZED);
+
+    let header = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/meta?compact=1")
+                .header("x-lineagefs-token", "test-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(header.status(), StatusCode::OK);
+
+    let cookie = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/meta?compact=1")
+                .header("cookie", "theme=dark; lineagefs_token=test-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cookie.status(), StatusCode::OK);
+
+    let query = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/meta?compact=1&token=test-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(query.status(), StatusCode::OK);
+
+    let health = app
+        .oneshot(Request::builder().uri("/api/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+    let set_cookie = health
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(set_cookie.contains("lineagefs_token=test-token"), "{set_cookie}");
+    assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
+    assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
 }

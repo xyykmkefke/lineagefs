@@ -7,6 +7,14 @@ export interface Bounds {
   maxY: number;
 }
 
+let reducedMotionQuery: MediaQueryList | null = null;
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  if (!reducedMotionQuery) reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  return reducedMotionQuery.matches;
+}
+
 export class Camera {
   x = 0;
   y = 0;
@@ -69,6 +77,13 @@ export class Camera {
     this.targetX = x;
     this.targetY = y;
     this.targetZoom = Math.min(8, Math.max(0.015, zoom));
+    if (prefersReducedMotion()) {
+      this.x = this.targetX;
+      this.y = this.targetY;
+      this.zoom = this.targetZoom;
+      this.animating = false;
+      return;
+    }
     this.animating = true;
     const start = performance.now();
     const sx = this.x;
@@ -89,9 +104,15 @@ export class Camera {
 
   update() {
     if (!this.animating) {
-      this.x += (this.targetX - this.x) * 0.18;
-      this.y += (this.targetY - this.y) * 0.18;
-      this.zoom += (this.targetZoom - this.zoom) * 0.18;
+      if (prefersReducedMotion()) {
+        this.x = this.targetX;
+        this.y = this.targetY;
+        this.zoom = this.targetZoom;
+      } else {
+        this.x += (this.targetX - this.x) * 0.18;
+        this.y += (this.targetY - this.y) * 0.18;
+        this.zoom += (this.targetZoom - this.zoom) * 0.18;
+      }
     }
   }
 

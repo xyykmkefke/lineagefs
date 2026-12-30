@@ -1,0 +1,68 @@
+# LineageFS 第三阶段验收报告（v1.1.10）
+
+> 范围：按 `LineageFS-第三阶段15小时自主工作计划.md` 执行 Block 0–8；所有验证为本机 Windows 实跑或本地脚本输出，100% 本地、零云端调用，未扫描真实 Desktop/Documents/Downloads，未修改原始物理文件。
+> 发布基线：`v1.1.9`（main CI 6/6 绿，Release 12 资产）→ 本阶段代码与文档统一升级到 `v1.1.10`。
+
+## Block 0：恢复与本地 release 基线
+
+- 本地 `release/` 已同步 v1.1.9 CI 干净产物（144 条 `SHA256SUMS.txt` 全部通过），`lineagefs-daemon.exe --version` 输出 `lineagefs-daemon 1.1.9`，`http://127.0.0.1:47820/` 健康 `120 文件 / 4 岛屿 / 24 栈 / 436 边`，无 token POST 返回 401。
+- 用 v1.1.9 发布产物在临时端口复测 E2E WebGPU 54/54、Canvas2D 54/54、a11y 0 violations / 0 AX failures（该基线在 Block 1–4 新改动之前）。
+
+## Block 1：`doctor` / `compact` / 归档审计导出
+
+- `lineagefs-core` 新增 `ArchiveAudit` / `ArchiveAuditIssue`。
+- `lineagefs-store` 新增 `integrity_check`、`compact`（WAL checkpoint TRUNCATE + VACUUM，报告前后字节数）、`audit_archive`；归档/还原 IO 错误带路径上下文，归档目标重名采用确定性后缀（`__1`、`__2`…），预览 `target_path` 与实际 `archived_path` 一致。
+- `lineagefs-daemon` CLI 新增 `doctor` / `compact` / `audit`；`doctor` 检查 DB 完整性、统计、挂载根可读性、归档审计、web dist 与版本；HTTP 新增 `GET /api/archive/audit` 与 `GET /api/archive/export?format=json|markdown`（只读、错误脱敏）。
+- 测试：store 4 项通过；daemon `lib 1 + incremental 2 + cli 2 + server_api 10 = 15` 项通过。
+- 回归修复：审计对“restore 后再次 archive 同一路径”的历史 restored 事务误报；现在跳过被当前 committed 事务覆盖的历史路径，并加入 store 回归断言。
+
+## Block 2：Web 归档审计与 UI
+
+- 归档历史面板新增“导出审计 JSON”/“复制审计 Markdown”按钮、审计状态计数（`role="status" aria-live="polite"`）、事务问题徽章、详情“审计状态”与问题列表。
+- E2E 新增 `archive-audit-api`、`archive-audit-ui` 与详情审计断言；搜索区域 `aria-live="polite"` 纳入断言。
+
+## Block 3：GET 读接口 token 化
+
+- 除 `/api/health` 与静态资源外，全部 `/api/*`（GET + POST）校验本地 token：`X-LineageFS-Token` header、`lineagefs_token` cookie 或 `?token=` query 三选一，常量时间比较；`/api/health` 放行并设置 `Set-Cookie: lineagefs_token=...; Path=/; HttpOnly; SameSite=Strict`；WebSocket 仍校验 `?token=`。
+- 实跑探测：无 token GET `/api/meta` 401、无 token POST 401；health 200 + Set-Cookie；header/cookie/query 均 200。
+- 测试：`server_api` 新增 `get_requires_token_and_accepts_cookie_header_or_query`；daemon 测试 15 项通过。
+
+## Block 4：无障碍与交互
+
+- 归档预览对话框：焦点陷阱（Tab/Shift+Tab 环绕）、初始焦点、`Enter` 确认、`Esc` 取消、焦点归还（优先触发按钮，否则回退“归档历史”）；`#archive-preview-body` 与 `#archive-count` 为 `aria-live="polite"`。
+- `prefers-reduced-motion: reduce`：CSS 动画/过渡降至 0.01ms；`Camera.animateTo`/`update` 直接到位，无平滑动画。
+- E2E 新增 `archive-preview-a11y`、`archive-preview-focus-restore`、`prefers-reduced-motion`；a11y 审计新增 reduced-motion 场景；人工无障碍清单新增 J 项与归档预览键盘/审计项（Narrator 听测仍待人工执行）。
+
+## Block 5：性能优化与压测
+
+| 场景 | v1.1.9 / 基线 | v1.1.10 实测（本机 debug daemon + headless Edge） |
+| --- | --- | --- |
+| 500k Canvas2D mid-zoom | 31.3 fps | **96.2 fps**（目标 ≥40） |
+| 500k Canvas2D fit / focused / min | 45.1 / 154.4 / 45.6 | 45.0 / 150.8 / 46.6 |
+| 500k WebGPU fit / mid / focused / min | 103.7 / 137.6 / 110.2 / 102.2（v1.1.9 记录） | 163.0 / 165.0 / 161.4 / 156.1 |
+| 1M WebGPU fit / mid / focused / min | 100.7 / 98.5 / 115.9 / 124.0（v1.1.9 记录） | 159.1 / 163.4 / 165.0 / 144.2 |
+
+- Canvas2D 优化：`<12px` 卡片使用按 UV 区域缓存的图集平均色 `fillRect` LOD，避免每卡片 `drawImage`；无页面错误。
+- WebGPU culling 复测通过并新增 `webgpu-culling` E2E 断言；500k/1M 压测零页面错误、VRAM 满足 384 MB 上限。
+
+## Block 6：CI / 发布加固
+
+- `scripts/validate_release.py`：版本对齐（Cargo workspace / Tauri Cargo+conf / npm package+lock / README / release_README / CHANGELOG）、必需资产名、`SHA256SUMS.txt` 完整性与全部摘要、`lineagefs-daemon --version`、`doctor` 校验 demo.db、二进制/压缩包本地路径泄漏扫描（放行 `.cargo`/`.rustup` 依赖缓存路径，拒绝工作区/用户本地路径）。
+- `.github/workflows/release.yml`：解析版本并校验 tag 与 workspace 版本一致；打包后执行 `sha256sum -c SHA256SUMS.txt` + `validate_release.py`；发布文件名动态取版本。
+- `.github/workflows/ci.yml`：macOS job 扩展运行 `cargo test -p lineagefs-daemon --lib --tests`；rust job 已包含新 CLI/server_api/store 测试。
+- `scripts/package_release.py`：从 `Cargo.toml` 动态读取版本与安装包名并清理旧版本安装包。
+- `scripts/sync_local_release.py`：下载 release 资产 → 上游 SHA256SUMS 校验 → 解包 web dist/demo_data（保留 zip 时间戳）→ release daemon 重扫 demo.db → 同步文档 → 重算 SHA256SUMS → validate → 重启 47820 demo（`--assets-dir` 离线、`--no-restart` 跳过）；已用 v1.1.9 资产离线试跑到验证阶段（仅因旧 daemon 无 `doctor` 命令而按预期失败，其余步骤通过）。
+
+## Block 7：文档、全量验证与 v1.1.10 发布
+
+- 版本统一 `1.1.10`（Cargo workspace、Tauri Cargo/conf、npm package/lock、安装包名 `LineageFS_1.1.10_x64-setup.exe` / `LineageFS_1.1.10_x64_en-US.msi`）。
+- 文档更新：README、CHANGELOG、`scripts/release_README.txt`、人工无障碍验收清单、本报告、第三阶段计划状态。
+- 本地验证：`scripts/check.sh`（`LINEAGEFS_SKIP_E2E=1`）、`cargo check --workspace`、`npm ci --dry-run`、E2E WebGPU/Canvas2D 60/60、a11y strict 0/0/0、500k/1M 压测。
+- 提交前使用 `git filter-repo --mailmap` 清理提交身份，推送 main，等待 CI 全绿后推送 tag `v1.1.10`；Release workflow 构建 12 个资产并通过发布前校验；本地运行 `scripts/sync_local_release.py --version 1.1.10` 同步 release、重扫 demo.db、重启 47820，并复验发布产物 E2E/a11y。
+
+## Block 8：缓冲、清理与后续
+
+- 修复 Block 1–6 过程中发现的问题（归档审计历史 restored 误报、归档预览焦点回退、重复 E2E 对同一 daemon 的审计一致性）。
+- 清理 `~/.capy/work/` 临时目录（保留 prepublic backup bundle 与 mailmap）。
+- 仍待人工：Narrator/NVDA 听测（清单见 `LineageFS-人工无障碍验收清单.md`，含新增 J 项）；完整 WCAG 逐项人工审查。自动化 axe/AX/reduced-motion/E2E 已全部通过。
+- 后续建议：将 release 校验脚本扩展为可选签名/SBOM；在真实大语料上复测归档审计与 doctor；继续评估 Canvas2D 更大规模与 WebGPU 交互流畅度。

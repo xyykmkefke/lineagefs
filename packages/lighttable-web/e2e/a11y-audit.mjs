@@ -107,8 +107,32 @@ assertAx('archive-preview', previewAx, [
 ]);
 await page.keyboard.press('Escape');
 
+await page.emulateMedia({ reducedMotion: 'reduce' });
+const reducedMotion = await page.evaluate(async () => {
+  const cam = window.__lineagefs.camera;
+  const sx = cam.x;
+  const sy = cam.y;
+  const sz = cam.zoom;
+  const tx = sx + 180;
+  const ty = sy + 120;
+  const tz = Math.min(8, Math.max(0.015, sz + 0.2));
+  cam.animateTo(tx, ty, tz, 420);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const style = getComputedStyle(document.querySelector('#btn-help'));
+  return {
+    media: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    instant: Math.abs(cam.x - tx) < 1e-6 && Math.abs(cam.y - ty) < 1e-6 && Math.abs(cam.zoom - tz) < 1e-6 && cam.animating === false,
+    transition: style.transitionDuration,
+  };
+});
+const motionOk = reducedMotion.media && reducedMotion.instant && parseFloat(reducedMotion.transition) < 0.01;
+console.log(`REDUCED_MOTION ${motionOk ? 'OK' : 'FAIL'} ${JSON.stringify(reducedMotion)}`);
+const motionFailures = motionOk ? [] : [`reduced-motion:${JSON.stringify(reducedMotion)}`];
+results.reducedMotion = await audit('reduced motion');
+
 await browser.close();
 const total = Object.values(results).reduce((a, r) => a + r.violations.length, 0);
 console.log(`\nTOTAL_VIOLATIONS=${total}`);
 console.log(`AX_TREE_FAILURES=${axFailures.length}${axFailures.length ? ' ' + axFailures.join('; ') : ''}`);
-process.exit(process.env.LINEAGEFS_A11Y_STRICT === '1' && (total > 0 || axFailures.length > 0) ? 1 : 0);
+console.log(`MOTION_FAILURES=${motionFailures.length}${motionFailures.length ? ' ' + motionFailures.join('; ') : ''}`);
+process.exit(process.env.LINEAGEFS_A11Y_STRICT === '1' && (total > 0 || axFailures.length > 0 || motionFailures.length > 0) ? 1 : 0);

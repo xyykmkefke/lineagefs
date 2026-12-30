@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 import hashlib
 import os
+import re
 import shutil
 import zipfile
 
@@ -26,11 +27,22 @@ def copy_if_exists(src: Path, dst: Path):
     else:
         print("missing", src)
 
+cargo_toml = (proj / "Cargo.toml").read_text(encoding="utf-8")
+version_match = re.search(r'\[workspace\.package\](.*?)(?:\n\[|\Z)', cargo_toml, re.S)
+version = re.search(r'^version\s*=\s*"([^"]+)"', version_match.group(1), re.M).group(1) if version_match else "0.0.0"
+print("packaging version", version)
+
 tauri = proj / "packages/shell-desktop/src-tauri"
+current_installers = {f"LineageFS_{version}_x64-setup.exe", f"LineageFS_{version}_x64_en-US.msi"}
+for pattern in ("LineageFS_*_x64-setup.exe", "LineageFS_*_x64_en-US.msi"):
+    for old in rel.glob(pattern):
+        if old.name not in current_installers:
+            old.unlink()
+            print("removed stale", old.name)
 copy_if_exists(proj / "target/release/lineagefs-daemon.exe", rel / "lineagefs-daemon.exe")
 copy_if_exists(tauri / "target/release/lineagefs-desktop.exe", rel / "lineagefs-desktop.exe")
-copy_if_exists(tauri / "target/release/bundle/nsis/LineageFS_1.1.9_x64-setup.exe", rel / "LineageFS_1.1.9_x64-setup.exe")
-copy_if_exists(tauri / "target/release/bundle/msi/LineageFS_1.1.9_x64_en-US.msi", rel / "LineageFS_1.1.9_x64_en-US.msi")
+copy_if_exists(tauri / f"target/release/bundle/nsis/LineageFS_{version}_x64-setup.exe", rel / f"LineageFS_{version}_x64-setup.exe")
+copy_if_exists(tauri / f"target/release/bundle/msi/LineageFS_{version}_x64_en-US.msi", rel / f"LineageFS_{version}_x64_en-US.msi")
 # release/demo.db is generated separately with release-relative paths:
 #   cd release && ./lineagefs-daemon.exe scan --root demo_data --db demo.db --json
 

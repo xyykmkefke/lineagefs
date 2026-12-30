@@ -1,5 +1,7 @@
 import './styles.css';
 import {
+  getArchiveAudit,
+  getArchiveExport,
   getArchiveHistory,
   getArchivePreview,
   getHealth,
@@ -11,6 +13,7 @@ import {
   importTopology,
   postJson,
   restoreArchive,
+  type ArchiveAudit,
   type ArchivePreview,
   type ArchiveTransaction,
   type RestorePreview,
@@ -340,6 +343,7 @@ let archiveTransactions: ArchiveTransaction[] = [];
 let archiveFilter: ArchiveFilter = 'all';
 let archiveDetailId: number | null = null;
 let archiveConfirmId: number | null = null;
+let archiveAudit: ArchiveAudit | null = null;
 let archivePreview: ArchivePreview | null = null;
 let archivePreviewError = '';
 let archivePreviewBusy = false;
@@ -1520,7 +1524,7 @@ async function openArchivePreview(stackId: number) {
   archivePreview = null;
   archivePreviewError = '';
   archivePreviewBusy = false;
-  rememberModalFocus();
+  rememberModalFocus('btn-archive-history');
   host.classList.remove('hidden');
   renderArchivePreview();
   focusModal(host);
@@ -1629,11 +1633,17 @@ async function copyText(text: string, okMessage: string) {
 
 let modalReturnFocus: HTMLElement | null = null;
 
-function rememberModalFocus() {
+function rememberModalFocus(fallbackId = '') {
   const active = document.activeElement;
-  if (active instanceof HTMLElement && !active.closest('.import-dialog, .archive-history, .shortcut-help')) {
+  if (
+    active instanceof HTMLElement &&
+    active !== document.body &&
+    !active.closest('.import-dialog, .archive-history, .archive-preview, .shortcut-help, #context-menu')
+  ) {
     modalReturnFocus = active;
+    return;
   }
+  modalReturnFocus = fallbackId ? $(fallbackId) : null;
 }
 
 function restoreModalFocus() {
@@ -1717,13 +1727,15 @@ async function openArchiveHistory() {
   const host = $('archive-history');
   archiveDetailId = null;
   resetRestoreConfirm();
-  rememberModalFocus();
+  rememberModalFocus('btn-archive-history');
   host.classList.remove('hidden');
-  host.innerHTML = `<div class="archive-panel" role="dialog" aria-modal="true" aria-label="归档事务历史"><div class="archive-head"><div><h2>归档事务历史</h2><small>显式归档 · 可还原 · 原始文件零改动</small></div><button class="archive-close" data-archive-close>关闭</button></div><div class="archive-tools"><div class="archive-filters" id="archive-filters" role="tablist" aria-label="归档状态筛选"></div><span class="archive-count" id="archive-count"></span></div><div class="archive-list"><div class="archive-empty">加载归档事务…</div></div></div>`;
+  archiveAudit = null;
+  host.innerHTML = `<div class="archive-panel" role="dialog" aria-modal="true" aria-label="归档事务历史"><div class="archive-head"><div><h2>归档事务历史</h2><small>显式归档 · 可还原 · 原始文件零改动</small></div><button class="archive-close" data-archive-close>关闭</button></div><div class="archive-tools"><div class="archive-filters" id="archive-filters" role="tablist" aria-label="归档状态筛选"></div><div class="archive-tools-actions"><span class="archive-count" id="archive-count" role="status" aria-live="polite"></span><button class="archive-detail-btn" data-archive-export="json" title="下载归档审计 JSON">导出审计 JSON</button><button class="archive-detail-btn" data-archive-export="markdown" title="复制归档审计 Markdown">复制审计 Markdown</button></div></div><div class="archive-list"><div class="archive-empty">加载归档事务…</div></div></div>`;
   focusModal(host);
   try {
-    const res = await getArchiveHistory();
+    const [res, audit] = await Promise.all([getArchiveHistory(), getArchiveAudit().catch(() => null)]);
     archiveTransactions = res.transactions;
+    archiveAudit = audit;
     renderArchiveList();
   } catch (err) {
     const list = host.querySelector('.archive-list');
@@ -1748,7 +1760,10 @@ function renderArchiveList() {
       .join('');
   }
   const filtered = archiveTransactions.filter((tx) => archiveFilter === 'all' || tx.status === archiveFilter);
-  if (countEl) countEl.textContent = `显示 ${filtered.length} / ${archiveTransactions.length} 条事务`;
+  if (countEl) {
+    const auditText = archiveAudit ? (archiveAudit.ok ? '审计正常' : `审计 ${archiveAudit.issues.length} 个问题`) : '审计未知';
+    countEl.textContent = `显示 ${filtered.length} / ${archiveTransactions.length} 条事务 · ${auditText}`;
+  }
   if (!archiveTransactions.length) {
     list.innerHTML = `<div class="archive-empty">暂无归档事务。选中版本栈后点击“归档旧版本”，事务会记录在这里。</div>`;
     return;
@@ -1767,6 +1782,8 @@ function renderArchiveList() {
         )
         .join('');
       const more = tx.moves.length > 3 ? `<div class="archive-move archive-more">… 另有 ${tx.moves.length - 3} 个文件，点击“详情”查看全部</div>` : '';
+      const txIssues = archiveAudit?.issues.filter((i) => i.transaction_id === tx.id) ?? [];
+      const issueBadge = txIssues.length ? `<span class="archive-preview-badge" title="${escapeHtml(txIssues.map((i) => i.message).join('; '))}">${txIssues.length} 个审计问题</span>` : '';
       const detail = archiveDetailId === tx.id ? renderArchiveDetail(tx) : '';
       const confirm = archiveConfirmId === tx.id ? renderRestoreConfirm(tx) : '';
       const actions = `<div class="archive-tx-actions"><button class="archive-detail-btn" data-archive-detail="${tx.id}" aria-expanded="${archiveDetailId === tx.id}">${archiveDetailId === tx.id ? '收起详情' : '详情'}</button>${tx.status === 'committed' ? `<button class="archive-restore" data-restore="${tx.id}">还原此事务</button>` : ''}</div>`;
@@ -1774,6 +1791,7 @@ function renderArchiveList() {
         <div class="archive-tx-head">
           <span class="archive-tx-id">事务 #${tx.id}</span>
           <span class="archive-tx-status ${escapeHtml(tx.status)}">${escapeHtml(tx.status)}</span>
+          ${issueBadge}
           <span class="archive-tx-time">${formatTime(tx.created_at_ms)}${tx.restored_at_ms ? ` · 还原 ${formatTime(tx.restored_at_ms)}` : ''}</span>
         </div>
         <div class="archive-tx-note">${escapeHtml(tx.note || tx.kind)} · ${tx.moves.length} 个文件</div>
@@ -1830,6 +1848,12 @@ async function loadRestorePreview(transactionId: number) {
 }
 
 function renderArchiveDetail(tx: ArchiveTransaction): string {
+  const txIssues = archiveAudit?.issues.filter((i) => i.transaction_id === tx.id) ?? [];
+  const issueRows = txIssues
+    .map(
+      (i) => `<div class="archive-detail-issue"><span class="archive-preview-badge">${escapeHtml(i.kind)}</span><span>${escapeHtml(i.message)}</span><code title="${escapeHtml(i.path)}">${escapeHtml(i.path)}</code></div>`,
+    )
+    .join('');
   const moves = tx.moves
     .map(
       (m) => `<div class="archive-detail-move">
@@ -1848,10 +1872,34 @@ function renderArchiveDetail(tx: ArchiveTransaction): string {
       <div><span>还原时间</span><strong>${tx.restored_at_ms ? formatTime(tx.restored_at_ms) : '未还原'}</strong></div>
       <div><span>文件数</span><strong>${tx.moves.length}</strong></div>
       <div><span>扩展名分布</span><strong>${escapeHtml(archiveExtensionSummary(tx) || '无')}</strong></div>
+      <div><span>审计状态</span><strong>${txIssues.length ? `${txIssues.length} 个问题` : '正常'}</strong></div>
     </div>
+    ${issueRows ? `<div class="archive-detail-issues">${issueRows}</div>` : ''}
     <div class="archive-detail-list">${moves || '<div class="archive-empty">该事务没有文件移动记录</div>'}</div>
     <div class="archive-detail-actions"><button class="archive-copy-summary" data-copy-summary="${tx.id}">复制事务摘要</button></div>
   </div>`;
+}
+
+async function exportArchiveAudit(format: 'json' | 'markdown') {
+  try {
+    const text = await getArchiveExport(format);
+    if (format === 'markdown') {
+      await copyText(text, '已复制归档审计 Markdown');
+      return;
+    }
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `lineagefs-archive-audit-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast('已导出归档审计 JSON', 'ok');
+  } catch (err) {
+    toast(`导出审计失败：${(err as Error).message}`, 'error');
+  }
 }
 
 async function restoreArchiveTransaction(transactionId: number) {
@@ -2395,6 +2443,10 @@ function setupEvents() {
       const tx = archiveTransactions.find((t) => t.id === Number(copySummary.dataset.copySummary));
       if (tx) void copyText(archiveSummaryText(tx), `已复制事务 #${tx.id} 摘要`);
     }
+    const exportBtn = target.closest<HTMLElement>('[data-archive-export]');
+    if (exportBtn) {
+      void exportArchiveAudit(exportBtn.dataset.archiveExport === 'markdown' ? 'markdown' : 'json');
+    }
   });
   $('btn-fit').addEventListener('click', fitAll);
   $('btn-rescan').addEventListener('click', () => void rescan());
@@ -2632,7 +2684,7 @@ function findIslandAt(wx: number, wy: number): ClusterIsland | null {
 }
 
 function openShortcutHelp() {
-  rememberModalFocus();
+  rememberModalFocus('btn-help');
   const host = $('shortcut-help');
   host.classList.remove('hidden');
   focusModal(host);

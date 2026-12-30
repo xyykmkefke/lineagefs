@@ -21,6 +21,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      - name: Resolve and verify release version
+        id: release_meta
+        shell: bash
+        run: |
+          VERSION=$(python scripts/validate_release.py --print-version)
+          echo "workspace version: $VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME#v}"
+            if [[ "$TAG" != "$VERSION" ]]; then
+              echo "::error::tag v$TAG does not match workspace version $VERSION"
+              exit 1
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Build web UI
         working-directory: packages/lighttable-web
         run: |
@@ -51,6 +66,14 @@ jobs:
         shell: bash
         run: LINEAGEFS_RELEASE_DIR="$GITHUB_WORKSPACE/dist-release" python scripts/package_release.py
 
+      - name: Validate release artifacts
+        shell: bash
+        run: |
+          cd dist-release
+          sha256sum -c SHA256SUMS.txt
+          cd ..
+          python scripts/validate_release.py --dir dist-release --version "${{ steps.release_meta.outputs.version }}"
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -64,8 +87,8 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            dist-release/LineageFS_1.1.9_x64-setup.exe
-            dist-release/LineageFS_1.1.9_x64_en-US.msi
+            dist-release/LineageFS_${{ steps.release_meta.outputs.version }}_x64-setup.exe
+            dist-release/LineageFS_${{ steps.release_meta.outputs.version }}_x64_en-US.msi
             dist-release/LineageFS-portable-win64.zip
             dist-release/lineagefs-daemon.exe
             dist-release/lineagefs-desktop.exe

@@ -530,6 +530,8 @@ export class Canvas2DRenderer implements Renderer {
   private height = 1;
   private dpr = 1;
   private bgGrad: CanvasGradient | null = null;
+  private tileColors = new Map<string, string>();
+  private sampleCanvas: HTMLCanvasElement | null = null;
 
   async init(canvas: HTMLCanvasElement): Promise<void> {
     this.canvas = canvas;
@@ -541,6 +543,30 @@ export class Canvas2DRenderer implements Renderer {
   setAtlas(atlas: AtlasManager): void {
     this.atlas = atlas;
     this.stats.vramBytes = atlas.vramBytes;
+    this.tileColors.clear();
+  }
+
+  private tileColor(atlasCanvas: HTMLCanvasElement, u0: number, v0: number, u1: number, v1: number): string {
+    const key = `${Math.round(u0)}|${Math.round(v0)}|${Math.round(u1)}|${Math.round(v1)}`;
+    const cached = this.tileColors.get(key);
+    if (cached) return cached;
+    try {
+      if (!this.sampleCanvas) {
+        this.sampleCanvas = document.createElement('canvas');
+        this.sampleCanvas.width = 1;
+        this.sampleCanvas.height = 1;
+      }
+      const sctx = this.sampleCanvas.getContext('2d', { willReadFrequently: true });
+      if (!sctx) return '#1e293b';
+      sctx.clearRect(0, 0, 1, 1);
+      sctx.drawImage(atlasCanvas, u0, v0, Math.max(1, u1 - u0), Math.max(1, v1 - v0), 0, 0, 1, 1);
+      const d = sctx.getImageData(0, 0, 1, 1).data;
+      const color = `rgb(${d[0]},${d[1]},${d[2]})`;
+      this.tileColors.set(key, color);
+      return color;
+    } catch {
+      return '#1e293b';
+    }
   }
 
   resize(w: number, h: number, dpr: number): void {
@@ -643,7 +669,18 @@ export class Canvas2DRenderer implements Renderer {
       else if (highlight === 4) border = '#ee4d99';
       else if (stackDepth > 0) border = 'rgba(245,158,11,0.65)';
       if (sw < 28 || sh < 28) {
-        if (atlasCanvas) {
+        if (sw < 12 || sh < 12) {
+          if (atlasCanvas) {
+            const u0 = data[f + 4] * atlasW;
+            const v0 = data[f + 5] * atlasH;
+            const u1 = data[f + 6] * atlasW;
+            const v1 = data[f + 7] * atlasH;
+            ctx.fillStyle = this.tileColor(atlasCanvas, u0, v0, u1, v1);
+          } else {
+            ctx.fillStyle = '#1e293b';
+          }
+          ctx.fillRect(sx, sy, sw, sh);
+        } else if (atlasCanvas) {
           const u0 = data[f + 4] * atlasW;
           const v0 = data[f + 5] * atlasH;
           const u1 = data[f + 6] * atlasW;

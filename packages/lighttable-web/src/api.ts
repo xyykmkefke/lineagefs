@@ -220,6 +220,33 @@ export async function getRestorePreview(transactionId: number): Promise<RestoreP
   return getJsonWithError<RestorePreview>(`/api/restore/preview?transaction_id=${transactionId}`, 'restore preview');
 }
 
+export interface ArchiveAuditIssue {
+  transaction_id: number;
+  file_id: number;
+  kind: string;
+  path: string;
+  message: string;
+}
+
+export interface ArchiveAudit {
+  total_transactions: number;
+  committed: number;
+  restored: number;
+  total_moves: number;
+  ok: boolean;
+  issues: ArchiveAuditIssue[];
+}
+
+export async function getArchiveAudit(): Promise<ArchiveAudit> {
+  return getJsonWithError<ArchiveAudit>('/api/archive/audit', 'archive audit');
+}
+
+export async function getArchiveExport(format: 'json' | 'markdown'): Promise<string> {
+  const r = await fetch(`/api/archive/export?format=${format}`);
+  if (!r.ok) throw new Error(`archive export ${r.status}`);
+  return r.text();
+}
+
 export async function restoreArchive(transactionId: number): Promise<{ transaction: ArchiveTransaction }> {
   return postJson('/api/restore', { transaction_id: transactionId });
 }

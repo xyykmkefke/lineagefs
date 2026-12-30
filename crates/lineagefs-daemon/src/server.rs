@@ -83,6 +83,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/import/topology", post(import_topology))
         .route("/api/archive", post(archive_stack))
         .route("/api/archive/preview", get(archive_preview))
+        .route("/api/archive/audit", get(archive_audit))
+        .route("/api/archive/export", get(archive_export))
         .route("/api/archive/history", get(archive_history))
         .route("/api/restore", post(restore_archive))
         .route("/api/restore/preview", get(restore_preview))
@@ -153,21 +155,51 @@ async fn guard_local_request(
             return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
         }
     }
-    if req.method() == axum::http::Method::POST && req.uri().path().starts_with("/api/") {
-        let supplied = req
-            .headers()
-            .get("x-lineagefs-token")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if !constant_time_eq(supplied.as_bytes(), state.ws_token.as_bytes()) {
+    let path = req.uri().path();
+    if path.starts_with("/api/") && path != "/api/health" {
+        let header_token = req.headers().get("x-lineagefs-token").and_then(|v| v.to_str().ok());
+        let cookie_token = cookie_value(req.headers(), "lineagefs_token");
+        let query_token = query_param(req.uri().query(), "token");
+        let authorized = [header_token, cookie_token.as_deref(), query_token.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|token| constant_time_eq(token.as_bytes(), state.ws_token.as_bytes()));
+        if !authorized {
             return (
                 StatusCode::UNAUTHORIZED,
-                Json(json!({"error": "missing or invalid x-lineagefs-token"})),
+                Json(json!({"error": "missing or invalid api token"})),
             )
                 .into_response();
         }
     }
     next.run(req).await
+}
+
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|part| {
+            let (key, value) = part.trim().split_once('=')?;
+            if key == name {
+                Some(value.to_string())
+            } else {
+                None
+            }
+        })
+}
+
+fn query_param(query: Option<&str>, name: &str) -> Option<String> {
+    query?.split('&').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        if key == name {
+            Some(value.to_string())
+        } else {
+            None
+        }
+    })
 }
 
 fn replace_case_insensitive(haystack: &str, needle: &str) -> String {
@@ -227,7 +259,7 @@ pub async fn serve(
     Ok(())
 }
 
-async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
+async fn health(State(state): State<Arc<AppState>>) -> Response {
     let (files, islands, stacks, edges) = {
         let engine = state.engine.read();
         (engine.files.len(), engine.islands.len(), engine.stacks.len(), engine.edges.len())
@@ -235,7 +267,7 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
     let store_stats = state.store.stats().unwrap_or_default();
     let bridge = state.bridge.read().clone();
     let scan_stats = state.scan_stats.read().clone();
-    Json(json!({
+    let mut response = Json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
         "roots": state.roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
@@ -251,6 +283,15 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
         "started_at_ms": state.started_at_ms,
         "now_ms": now_ms()
     }))
+    .into_response();
+    let cookie = format!(
+        "lineagefs_token={}; Path=/; HttpOnly; SameSite=Strict",
+        state.ws_token
+    );
+    if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    response
 }
 
 async fn meta(
@@ -752,6 +793,94 @@ async fn restore_preview(
             Json(preview).into_response()
         }
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    }
+}
+
+async fn archive_audit(State(state): State<Arc<AppState>>) -> Response {
+    match state.store.audit_archive() {
+        Ok(audit) => Json(audit).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    }
+}
+
+fn render_archive_markdown(
+    transactions: &[ArchiveTransaction],
+    audit: &lineagefs_core::model::ArchiveAudit,
+    generated_at_ms: i64,
+) -> String {
+    let mut out = String::new();
+    out.push_str("# LineageFS 归档审计报告\n\n");
+    out.push_str(&format!("- 生成时间（ms）: {generated_at_ms}\n"));
+    out.push_str(&format!("- 版本: {}\n", env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!(
+        "- 事务: {}（committed {} / restored {}）\n",
+        audit.total_transactions, audit.committed, audit.restored
+    ));
+    out.push_str(&format!("- 文件移动: {}\n", audit.total_moves));
+    out.push_str(&format!(
+        "- 审计结果: {}\n",
+        if audit.ok { "OK".to_string() } else { format!("{} 个问题", audit.issues.len()) }
+    ));
+    if !audit.issues.is_empty() {
+        out.push_str("\n## 审计问题\n\n");
+        for issue in &audit.issues {
+            out.push_str(&format!(
+                "- 事务 #{} · 文件 #{} · `{}`: {} (`{}`)\n",
+                issue.transaction_id, issue.file_id, issue.kind, issue.message, issue.path
+            ));
+        }
+    }
+    for tx in transactions {
+        out.push_str(&format!("\n## 事务 #{} ({})\n\n", tx.id, tx.status));
+        out.push_str(&format!("- 类型: {}\n", tx.kind));
+        out.push_str(&format!("- 备注: {}\n", tx.note));
+        out.push_str(&format!("- 创建时间（ms）: {}\n", tx.created_at_ms));
+        out.push_str(&format!(
+            "- 还原时间（ms）: {}\n",
+            tx.restored_at_ms.map(|v| v.to_string()).unwrap_or_else(|| "未还原".into())
+        ));
+        out.push_str(&format!("- 文件数: {}\n", tx.moves.len()));
+        for m in &tx.moves {
+            out.push_str(&format!("  - `{}` -> `{}`\n", m.original_path, m.archived_path));
+        }
+    }
+    out
+}
+
+async fn archive_export(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let format = q.get("format").map(|v| v.as_str()).unwrap_or("json");
+    let transactions = match state.store.list_archive_transactions() {
+        Ok(t) => t,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    };
+    let audit = match state.store.audit_archive() {
+        Ok(a) => a,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    };
+    let stats = state.store.stats().unwrap_or_default();
+    let generated_at_ms = now_ms();
+    match format {
+        "json" => Json(json!({
+            "format": "lineagefs-archive-audit/v1",
+            "generated_at_ms": generated_at_ms,
+            "version": env!("CARGO_PKG_VERSION"),
+            "stats": stats,
+            "audit": audit,
+            "transactions": transactions,
+        }))
+        .into_response(),
+        "markdown" | "md" => {
+            let md = render_archive_markdown(&transactions, &audit, generated_at_ms);
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "text/markdown; charset=utf-8")
+                .body(Body::from(md))
+                .unwrap()
+        }
+        _ => (StatusCode::BAD_REQUEST, Json(json!({"error": "unsupported format (json|markdown)"}))).into_response(),
     }
 }
 

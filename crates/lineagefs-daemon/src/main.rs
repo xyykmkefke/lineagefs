@@ -37,6 +37,12 @@ enum Commands {
     Archive(ArchiveArgs),
     /// Restore a previously archived transaction.
     Restore(RestoreArgs),
+    /// Diagnose DB integrity, roots, archive audit and web dist.
+    Doctor(DoctorArgs),
+    /// Checkpoint WAL and VACUUM the SQLite store.
+    Compact(CompactArgs),
+    /// Print archive audit JSON.
+    Audit(AuditArgs),
 }
 
 #[derive(Parser)]
@@ -96,6 +102,32 @@ struct RestoreArgs {
     transaction: u64,
 }
 
+#[derive(Parser)]
+struct DoctorArgs {
+    #[arg(long = "root")]
+    roots: Vec<PathBuf>,
+    #[arg(long)]
+    db: PathBuf,
+    #[arg(long)]
+    web_dist: Option<PathBuf>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Parser)]
+struct CompactArgs {
+    #[arg(long)]
+    db: PathBuf,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Parser)]
+struct AuditArgs {
+    #[arg(long)]
+    db: PathBuf,
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -105,6 +137,9 @@ async fn main() -> Result<()> {
         Commands::Export(args) => run_export(args),
         Commands::Archive(args) => run_archive(args),
         Commands::Restore(args) => run_restore(args),
+        Commands::Doctor(args) => run_doctor(args),
+        Commands::Compact(args) => run_compact(args),
+        Commands::Audit(args) => run_audit(args),
     }
 }
 
@@ -284,5 +319,149 @@ fn run_restore(args: RestoreArgs) -> Result<()> {
     let store = Store::open(&args.db)?;
     let tx = store.restore_archive(args.transaction)?;
     println!("{}", serde_json::to_string_pretty(&tx)?);
+    Ok(())
+}
+
+fn run_compact(args: CompactArgs) -> Result<()> {
+    let store = Store::open(&args.db)?;
+    let report = store.compact()?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "compacted {}: {} -> {} bytes (saved {} bytes)",
+            args.db.display(),
+            report.db_bytes_before,
+            report.db_bytes_after,
+            report.saved_bytes
+        );
+    }
+    Ok(())
+}
+
+fn run_audit(args: AuditArgs) -> Result<()> {
+    let store = Store::open(&args.db)?;
+    let audit = store.audit_archive()?;
+    println!("{}", serde_json::to_string_pretty(&audit)?);
+    Ok(())
+}
+
+fn run_doctor(args: DoctorArgs) -> Result<()> {
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let db_exists = args.db.exists();
+    let mut db_bytes = std::fs::metadata(&args.db).map(|m| m.len()).unwrap_or(0);
+    let mut journal_mode = String::new();
+    let mut integrity: Vec<String> = Vec::new();
+    let mut stats = serde_json::Value::Null;
+    let mut archive = serde_json::Value::Null;
+    if !db_exists {
+        errors.push(format!("database not found: {}", args.db.display()));
+    } else {
+        let store = Store::open(&args.db)?;
+        journal_mode = store.journal_mode().unwrap_or_default();
+        integrity = store.integrity_check()?;
+        if integrity != vec!["ok".to_string()] {
+            errors.push(format!("sqlite integrity_check failed: {}", integrity.join("; ")));
+        }
+        let store_stats = store.stats()?;
+        db_bytes = store_stats.db_bytes;
+        stats = serde_json::to_value(&store_stats)?;
+        let audit = store.audit_archive()?;
+        if !audit.ok {
+            warnings.push(format!("archive audit found {} issue(s)", audit.issues.len()));
+        }
+        archive = serde_json::to_value(&audit)?;
+    }
+
+    let mut roots_report = Vec::new();
+    for root in &args.roots {
+        let exists = root.exists();
+        let readable = exists && std::fs::read_dir(root).is_ok();
+        let path = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        if !exists {
+            errors.push(format!("mounted root not found: {}", root.display()));
+        } else if !readable {
+            errors.push(format!("mounted root not readable: {}", root.display()));
+        }
+        roots_report.push(serde_json::json!({
+            "path": path.to_string_lossy(),
+            "exists": exists,
+            "readable": readable,
+        }));
+    }
+
+    let web_dist = args.web_dist.clone().or_else(|| {
+        let default = PathBuf::from("packages/lighttable-web/dist");
+        if default.exists() {
+            Some(default)
+        } else {
+            None
+        }
+    });
+    let web_report = match &web_dist {
+        Some(path) => {
+            let exists = path.exists();
+            let index = path.join("index.html").exists();
+            if !exists || !index {
+                warnings.push(format!("web dist incomplete: {}", path.display()));
+            }
+            serde_json::json!({
+                "path": path.to_string_lossy(),
+                "exists": exists,
+                "index": index,
+            })
+        }
+        None => {
+            warnings.push("web dist not found; UI will not be served".into());
+            serde_json::Value::Null
+        }
+    };
+
+    let report = serde_json::json!({
+        "ok": errors.is_empty(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "db": {
+            "path": args.db.to_string_lossy(),
+            "exists": db_exists,
+            "bytes": db_bytes,
+            "journal_mode": journal_mode,
+            "integrity": integrity,
+        },
+        "stats": stats,
+        "archive": archive,
+        "roots": roots_report,
+        "web_dist": web_report,
+        "warnings": warnings,
+        "errors": errors,
+    });
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "LineageFS doctor {}: {}",
+            env!("CARGO_PKG_VERSION"),
+            if errors.is_empty() { "OK" } else { "FAILED" }
+        );
+        println!("db: {} ({} bytes, journal={})", args.db.display(), db_bytes, journal_mode);
+        if !integrity.is_empty() {
+            println!("integrity: {}", integrity.join("; "));
+        }
+        if let Some(stats) = report.get("stats").filter(|v| !v.is_null()) {
+            println!("stats: {stats}");
+        }
+        if let Some(archive) = report.get("archive").filter(|v| !v.is_null()) {
+            println!("archive: {archive}");
+        }
+        for warning in &warnings {
+            println!("WARN: {warning}");
+        }
+        for error in &errors {
+            eprintln!("ERROR: {error}");
+        }
+    }
+    if !errors.is_empty() {
+        anyhow::bail!("doctor found {} error(s)", errors.len());
+    }
     Ok(())
 }

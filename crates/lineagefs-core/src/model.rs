@@ -354,6 +354,25 @@ pub struct RestorePreview {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveAuditIssue {
+    pub transaction_id: u64,
+    pub file_id: FileId,
+    pub kind: String,
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveAudit {
+    pub total_transactions: usize,
+    pub committed: usize,
+    pub restored: usize,
+    pub total_moves: usize,
+    pub ok: bool,
+    pub issues: Vec<ArchiveAuditIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TopologyExport {
     pub format: String,
     pub exported_at_ms: i64,

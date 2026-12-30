@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 
 use lineagefs_core::embedding::{embedding_from_bytes, embedding_to_bytes, minhash_from_bytes, minhash_to_bytes};
 use lineagefs_core::model::{
-    ArchiveMove, ArchivePreview, ArchivePreviewMove, ArchiveTransaction, ClusterIsland, FileFeatures,
-    FileId, FileKind, FileNode, IslandId, LineageEdge, RelationType, RestorePreview,
-    RestorePreviewMove, StackId, TopologyExport, VersionStack,
+    ArchiveAudit, ArchiveAuditIssue, ArchiveMove, ArchivePreview, ArchivePreviewMove,
+    ArchiveTransaction, ClusterIsland, FileFeatures, FileId, FileKind, FileNode, IslandId,
+    LineageEdge, RelationType, RestorePreview, RestorePreviewMove, StackId, TopologyExport,
+    VersionStack,
 };
 use lineagefs_core::util::now_ms;
 use parking_lot::Mutex;
@@ -27,6 +28,13 @@ pub enum StoreError {
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CompactReport {
+    pub db_bytes_before: u64,
+    pub db_bytes_after: u64,
+    pub saved_bytes: i64,
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct StoreStats {
@@ -91,6 +99,118 @@ impl Store {
         let conn = self.conn.lock();
         conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);")?;
         Ok(())
+    }
+
+    pub fn integrity_check(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("PRAGMA integrity_check")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn compact(&self) -> Result<CompactReport> {
+        let db_bytes_before = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        {
+            let conn = self.conn.lock();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+        }
+        let db_bytes_after = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        Ok(CompactReport {
+            db_bytes_before,
+            db_bytes_after,
+            saved_bytes: db_bytes_before as i64 - db_bytes_after as i64,
+        })
+    }
+
+    pub fn audit_archive(&self) -> Result<ArchiveAudit> {
+        let transactions = self.list_archive_transactions()?;
+        let mut committed = 0usize;
+        let mut restored = 0usize;
+        let mut total_moves = 0usize;
+        let mut issues = Vec::new();
+        let committed_archived: HashSet<&str> = transactions
+            .iter()
+            .filter(|tx| tx.status == "committed")
+            .flat_map(|tx| tx.moves.iter().map(|m| m.archived_path.as_str()))
+            .collect();
+        let committed_original: HashSet<&str> = transactions
+            .iter()
+            .filter(|tx| tx.status == "committed")
+            .flat_map(|tx| tx.moves.iter().map(|m| m.original_path.as_str()))
+            .collect();
+        for tx in &transactions {
+            match tx.status.as_str() {
+                "committed" => committed += 1,
+                "restored" => restored += 1,
+                _ => {}
+            }
+            for m in &tx.moves {
+                total_moves += 1;
+                let archived = Path::new(&m.archived_path);
+                let original = Path::new(&m.original_path);
+                match tx.status.as_str() {
+                    "committed" => {
+                        if !archived.exists() {
+                            issues.push(ArchiveAuditIssue {
+                                transaction_id: tx.id,
+                                file_id: m.file_id,
+                                kind: "archived_missing".into(),
+                                path: m.archived_path.clone(),
+                                message: "committed transaction is missing its archived file".into(),
+                            });
+                        }
+                        if original.exists() {
+                            issues.push(ArchiveAuditIssue {
+                                transaction_id: tx.id,
+                                file_id: m.file_id,
+                                kind: "original_occupied".into(),
+                                path: m.original_path.clone(),
+                                message: "original path is occupied while transaction is still committed".into(),
+                            });
+                        }
+                    }
+                    "restored" => {
+                        if archived.exists() && !committed_archived.contains(m.archived_path.as_str()) {
+                            issues.push(ArchiveAuditIssue {
+                                transaction_id: tx.id,
+                                file_id: m.file_id,
+                                kind: "restored_archived_residual".into(),
+                                path: m.archived_path.clone(),
+                                message: "restored transaction still has a file in .lineage_archive".into(),
+                            });
+                        }
+                        if !original.exists() && !committed_original.contains(m.original_path.as_str()) {
+                            issues.push(ArchiveAuditIssue {
+                                transaction_id: tx.id,
+                                file_id: m.file_id,
+                                kind: "restored_original_missing".into(),
+                                path: m.original_path.clone(),
+                                message: "restored transaction original file is missing".into(),
+                            });
+                        }
+                    }
+                    other => issues.push(ArchiveAuditIssue {
+                        transaction_id: tx.id,
+                        file_id: m.file_id,
+                        kind: "unexpected_status".into(),
+                        path: m.original_path.clone(),
+                        message: format!("transaction has unexpected status: {other}"),
+                    }),
+                }
+            }
+        }
+        Ok(ArchiveAudit {
+            total_transactions: transactions.len(),
+            committed,
+            restored,
+            total_moves,
+            ok: issues.is_empty(),
+            issues,
+        })
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
@@ -1625,6 +1745,10 @@ mod tests {
         assert!(!p1.exists());
         assert!(Path::new(&tx.moves[0].archived_path).exists());
         assert!(p2.exists());
+        let audit_committed = store.audit_archive().unwrap();
+        assert!(audit_committed.ok, "{:?}", audit_committed.issues);
+        assert_eq!(audit_committed.committed, 1);
+        assert_eq!(audit_committed.total_moves, 1);
         let restored = store.restore_archive(tx.id).unwrap();
         assert_eq!(restored.status, "restored");
         let history = store.list_archive_transactions().unwrap();
@@ -1633,5 +1757,50 @@ mod tests {
         assert!(p1.exists());
         assert_eq!(std::fs::read(&p1).unwrap(), b"v1");
         assert!(!Path::new(&tx.moves[0].archived_path).exists());
+        let audit_restored = store.audit_archive().unwrap();
+        assert!(audit_restored.ok, "{:?}", audit_restored.issues);
+        assert_eq!(audit_restored.restored, 1);
+        let rearchived = store.archive_old_versions(1).unwrap();
+        assert_eq!(rearchived.status, "committed");
+        let audit_rearchived = store.audit_archive().unwrap();
+        assert!(audit_rearchived.ok, "{:?}", audit_rearchived.issues);
+        assert_eq!(audit_rearchived.restored, 1);
+        assert_eq!(audit_rearchived.committed, 1);
+        assert_eq!(store.integrity_check().unwrap(), vec!["ok".to_string()]);
+        let report = store.compact().unwrap();
+        assert!(report.db_bytes_after > 0);
+        assert_eq!(report.saved_bytes, report.db_bytes_before as i64 - report.db_bytes_after as i64);
+    }
+
+    #[test]
+    fn archive_audit_reports_missing_and_occupied_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let p1 = root.join("report_v1.docx");
+        let p2 = root.join("report_v2.docx");
+        std::fs::write(&p1, b"v1").unwrap();
+        std::fs::write(&p2, b"v2").unwrap();
+        let mut f1 = make_test_node(1, "report_v1.docx", 1000, vec![1]);
+        let mut f2 = make_test_node(2, "report_v2.docx", 2000, vec![2]);
+        f1.absolute_path = p1.to_string_lossy().to_string();
+        f2.absolute_path = p2.to_string_lossy().to_string();
+        f1.version_stack_id = Some(1);
+        f2.version_stack_id = Some(1);
+        let store = Store::open(dir.path().join("lineagefs.db")).unwrap();
+        store
+            .replace_graph(
+                &[f1, f2],
+                &[FileFeatures { file_id: 1, ..Default::default() }, FileFeatures { file_id: 2, ..Default::default() }],
+                &[VersionStack { id: 1, member_file_ids: vec![1, 2], head_file_id: 2, stem_title: "report".into() }],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let tx = store.archive_old_versions(1).unwrap();
+        std::fs::write(&p1, b"occupied").unwrap();
+        let audit = store.audit_archive().unwrap();
+        assert!(!audit.ok);
+        assert!(audit.issues.iter().any(|i| i.kind == "original_occupied" && i.transaction_id == tx.id));
     }
 }

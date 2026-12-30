@@ -1,7 +1,7 @@
 # LineageFS 人工无障碍验收清单（屏幕阅读器 / 键盘）
 
-> 适用范围：LineageFS v1.1.9（Web 看片台 + Tauri 桌面壳）。
-> 自动化已覆盖：axe-core WCAG 2A/2AA 审计 0 violations、Chromium Accessibility Tree 必需角色/名称断言 0 failures、E2E 54 项（含焦点陷阱/焦点归还/无 CSP 错误）。
+> 适用范围：LineageFS v1.1.10（Web 看片台 + Tauri 桌面壳）。
+> 自动化已覆盖：axe-core WCAG 2A/2AA 审计 0 violations（初始页 + 快捷键/导入/归档历史/归档预览 + reduced-motion 6 个场景）、Chromium Accessibility Tree 必需角色/名称断言 0 failures、reduced-motion 断言 0 failures、E2E 60 项（含归档预览焦点陷阱/键盘确认/焦点归还、reduced-motion、无 CSP 错误）。
 > **仍需人工完成**：在带音频输出的 Windows 桌面用 Narrator（或 NVDA）逐项听测并记录；自动化工具无法替代真实屏幕阅读器语音体验。
 
 ## 环境与启动
@@ -29,7 +29,7 @@ cd release
 ### B. 搜索与键盘导航
 
 - [ ] 按 `/` 聚焦搜索框，Narrator 读出搜索框名称。
-- [ ] 输入 `budget`，结果区域能读出“8 个匹配”等计数与结果项；结果名称高亮不破坏朗读。
+- [ ] 输入 `budget`，结果区域（`aria-live="polite"`）能读出“8 个匹配”等计数与结果项；结果名称高亮不破坏朗读。
 - [ ] `↑` / `↓` 在结果间移动，活动项有可感知状态；`Enter` 打开选中结果并关闭结果面板；`Esc` 关闭结果面板。
 - [ ] 切换 7 类 kind 筛选（全部 / PDF / 图像 / 代码 / 文本 / 表格 / 演示 / 文档），空结果提示“没有匹配的文件…”可读。
 
@@ -48,18 +48,20 @@ cd release
 
 ### E. 归档历史与还原
 
-- [ ] 点击“归档历史”打开；读出对话框标题、筛选 tabs（全部/可还原/已还原，带 `aria-selected` 状态）、事务数量与卡片。
-- [ ] “详情”展开/收起状态可感知；每个移动记录的原始路径/归档路径/时间可读；复制按钮名称明确。
+- [ ] 点击“归档历史”打开；读出对话框标题、筛选 tabs（全部/可还原/已还原，带 `aria-selected` 状态）、事务数量（`role="status" aria-live="polite"`）与卡片。
+- [ ] “导出审计 JSON”/“复制审计 Markdown”按钮名称明确；导出/复制后 Toast 可读；审计状态（正常 / N 个问题）与事务问题徽章可读。
+- [ ] “详情”展开/收起状态可感知；每个移动记录的原始路径/归档路径/时间可读；复制按钮名称明确；详情内“审计状态”与问题列表可读。
 - [ ] 点击“还原此事务”后出现确认区（`role="alert"`），读出“确认还原事务 #N？”、文件数、总大小、路径变化列表与“操作不会自动撤销”。
 - [ ] 取消后确认区消失；再次点击还原并等待差异预览加载后，“确认还原 N 个文件”按钮可用；确认后 Toast 播报“已还原归档事务 #N”。
 - [ ] `Esc` 关闭后焦点回到“归档历史”按钮。
 
-### F. 归档旧版本预览（v1.1.9 新增）
+### F. 归档旧版本预览（v1.1.10 增强）
 
 - [ ] 选中某版本栈的旧版本文件，点击检视器中的“归档旧版本”；Narrator 读出对话框标题“确认归档旧版本”。
 - [ ] 预览摘要可读：版本栈名、将归档旧版本数量、总大小、HEAD 保持原位。
-- [ ] 每个待移动文件可读：文件名、大小、原始路径 → 目标 `.lineage_archive` 路径；缺失文件显示“文件缺失”且确认按钮禁用。
-- [ ] 取消 / `Esc` 关闭后焦点回到“归档旧版本”按钮；确认归档后 Toast 播报事务号，归档历史中出现新事务。
+- [ ] 每个待移动文件可读：文件名、大小、原始路径 → 目标 `.lineage_archive` 路径；缺失文件显示“文件缺失”且确认按钮禁用；预览正文 `aria-live="polite"` 加载/更新可播报。
+- [ ] `Tab` / `Shift+Tab` 焦点限制在对话框内；焦点在确认按钮时按 `Enter` 确认，`Esc` 取消；关闭后焦点回到“归档旧版本”按钮（不可用时回退到“归档历史”）。
+- [ ] 确认归档后 Toast 播报事务号，归档历史中出现新事务。
 
 ### G. 穿透预览（QuickLook）
 
@@ -78,6 +80,12 @@ cd release
 - [ ] 关闭窗口后桌面壳退出，子 daemon 进程结束、端口释放（任务管理器 / `Get-NetTCPConnection -LocalPort 47820` 验证）。
 - [ ] daemon 启动失败时显示中文诊断页（可临时占用 47820 端口后启动桌面壳验证），页面文本可被读出。
 
+### J. 减少动态效果（`prefers-reduced-motion`，v1.1.10 新增）
+
+- [ ] 在 Windows 设置 → 辅助功能 → 视觉效果中关闭“动画效果”，或在 Edge DevTools 中模拟 `prefers-reduced-motion: reduce`。
+- [ ] 打开快捷键/导入/归档对话框与 Toast：过渡/出现动画基本瞬时，不出现明显位移/旋转动画；内容与焦点仍然可读可用。
+- [ ] 按 `F` 适配全图、选择岛屿/文件定位：相机直接到位，无平滑缩放/平移动画；画布内容与选择状态正确。
+
 ## 记录表
 
 | 编号 | 项目 | 结果（通过 / 失败 / 备注） | 测试人 | 日期 |
@@ -91,13 +99,14 @@ cd release
 | G | 穿透预览 | 待人工听测 | | |
 | H | 画布与替代路径 | 待人工听测 | | |
 | I | Tauri 桌面壳 | 待人工听测 | | |
+| J | 减少动态效果 | 待人工听测 | | |
 
 ## 自动化复跑命令
 
 ```bash
 # 需要 daemon 运行在 127.0.0.1:47820
 cd packages/lighttable-web
-LINEAGEFS_A11Y_STRICT=1 npm run a11y   # axe-core + AX tree 断言
-npm run e2e                             # 54 项 E2E（WebGPU）
-LINEAGEFS_FORCE_CANVAS2D=1 npm run e2e  # 54 项 E2E（Canvas2D 回退）
+LINEAGEFS_A11Y_STRICT=1 npm run a11y   # axe-core + AX tree + reduced-motion 断言
+npm run e2e                             # 60 项 E2E（WebGPU）
+LINEAGEFS_FORCE_CANVAS2D=1 npm run e2e  # 60 项 E2E（Canvas2D 回退）
 ```

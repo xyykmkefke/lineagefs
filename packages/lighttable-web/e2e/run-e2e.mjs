@@ -194,23 +194,50 @@ const archivePreviewTarget = await page.evaluate(async () => {
 });
 if (archivePreviewTarget) {
   await page.waitForSelector('[data-action="archive"]', { timeout: 30000 });
-  await domClick('[data-action="archive"]');
+  const archiveTrigger = page.locator('[data-action="archive"]').first();
+  await archiveTrigger.focus();
+  await archiveTrigger.evaluate((el) => el.click());
   await page.waitForFunction(
     () => !document.querySelector('#archive-preview')?.classList.contains('hidden') && document.querySelectorAll('.archive-preview-move').length > 0,
     null,
     { timeout: 30000, polling: 100 },
   );
-  const archivePreview = await page.evaluate(() => ({
-    visible: !document.querySelector('#archive-preview')?.classList.contains('hidden'),
-    moves: document.querySelectorAll('.archive-preview-move').length,
-    confirm: !!document.querySelector('[data-archive-preview-confirm]'),
-    text: document.querySelector('#archive-preview')?.innerText || '',
-  }));
+  const archivePreview = await page.evaluate(() => {
+    const host = document.querySelector('#archive-preview');
+    const body = document.querySelector('#archive-preview-body');
+    const inside = (el) => !!el && !!host && host.contains(el);
+    const initialFocus = inside(document.activeElement);
+    const tabEvent = (shiftKey = false) => new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(tabEvent(true));
+    const wrappedBack = inside(document.activeElement);
+    document.activeElement?.dispatchEvent(tabEvent(false));
+    const wrappedForward = inside(document.activeElement);
+    let trapped = initialFocus && wrappedBack && wrappedForward;
+    for (let i = 0; i < 8; i++) {
+      document.activeElement?.dispatchEvent(tabEvent(false));
+      if (!inside(document.activeElement)) trapped = false;
+    }
+    return {
+      visible: !host?.classList.contains('hidden'),
+      moves: document.querySelectorAll('.archive-preview-move').length,
+      confirm: !!document.querySelector('[data-archive-preview-confirm]'),
+      text: host?.innerText || '',
+      role: host?.getAttribute('role') || '',
+      modal: host?.getAttribute('aria-modal') || '',
+      live: body?.getAttribute('aria-live') || '',
+      initialFocus,
+      trapped,
+    };
+  });
   assert('archive-preview', archivePreview.visible && archivePreview.moves >= 1 && archivePreview.confirm && archivePreview.text.includes('确认归档') && archivePreview.text.includes('.lineage_archive'), `${archivePreview.moves} moves`);
-  await domClick('#archive-preview [data-archive-preview-close]', 1);
+  assert('archive-preview-a11y', archivePreview.role === 'dialog' && archivePreview.modal === 'true' && archivePreview.live === 'polite' && archivePreview.initialFocus && archivePreview.trapped, JSON.stringify({ role: archivePreview.role, modal: archivePreview.modal, live: archivePreview.live, initialFocus: archivePreview.initialFocus, trapped: archivePreview.trapped }));
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(150);
   assert('archive-preview-cancel', await page.evaluate(() => document.querySelector('#archive-preview')?.classList.contains('hidden')));
-  await domClick('[data-action="archive"]');
+  assert('archive-preview-focus-restore', await page.evaluate(() => document.activeElement?.getAttribute('data-action') === 'archive'));
+  await page.waitForSelector('[data-action="archive"]', { timeout: 30000 });
+  await archiveTrigger.focus();
+  await archiveTrigger.evaluate((el) => el.click());
   await page.waitForFunction(
     () => {
       const b = document.querySelector('[data-archive-preview-confirm]');
@@ -219,7 +246,8 @@ if (archivePreviewTarget) {
     null,
     { timeout: 30000, polling: 100 },
   );
-  await domClick('[data-archive-preview-confirm]');
+  await page.evaluate(() => document.querySelector('[data-archive-preview-confirm]')?.focus());
+  await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#archive-preview')?.classList.contains('hidden'), null, { timeout: 30000, polling: 100 });
   await page.waitForFunction(async () => {
     const h = await (await fetch('/api/archive/history')).json();
@@ -229,7 +257,9 @@ if (archivePreviewTarget) {
   assert('archive-preview-confirm', true, `stack ${archivePreviewTarget.stackId}`);
 } else {
   pass('archive-preview', 'no stack');
+  pass('archive-preview-a11y', 'no stack');
   pass('archive-preview-cancel', 'no stack');
+  pass('archive-preview-focus-restore', 'no stack');
   pass('archive-preview-confirm', 'no stack');
 }
 const seededArchive = await page.evaluate(async () => {
@@ -250,10 +280,24 @@ const archive = await page.evaluate(() => ({
   panel: !!document.querySelector('.archive-panel'),
   filters: document.querySelectorAll('.archive-filter').length,
   count: document.querySelector('#archive-count')?.textContent || '',
+  live: document.querySelector('#archive-count')?.getAttribute('aria-live') || '',
   text: document.querySelector('#archive-history')?.innerText.slice(0, 80) || '',
 }));
-assert('archive-history', archive.visible && archive.panel, archive.text.replace(/\n/g, ' '));
+assert('archive-history', archive.visible && archive.panel && archive.live === 'polite', archive.text.replace(/\n/g, ' '));
 assert('archive-filters', archive.filters === 3 && archive.count.includes('条事务'), `${archive.filters} filters / ${archive.count}`);
+const auditApi = await page.evaluate(async () => {
+  const audit = await (await fetch('/api/archive/audit')).json();
+  const exp = await (await fetch('/api/archive/export?format=json')).json();
+  const md = await (await fetch('/api/archive/export?format=markdown')).text();
+  return { ok: audit.ok, committed: audit.committed, format: exp.format, tx: exp.transactions?.length || 0, md: md.includes('LineageFS 归档审计报告') };
+});
+assert('archive-audit-api', auditApi.ok === true && auditApi.format === 'lineagefs-archive-audit/v1' && auditApi.tx >= 1 && auditApi.md, JSON.stringify(auditApi));
+const auditUi = await page.evaluate(() => ({
+  json: !!document.querySelector('[data-archive-export="json"]'),
+  md: !!document.querySelector('[data-archive-export="markdown"]'),
+  count: document.querySelector('#archive-count')?.textContent || '',
+}));
+assert('archive-audit-ui', auditUi.json && auditUi.md && auditUi.count.includes('审计'), JSON.stringify(auditUi));
 if (await page.locator('[data-archive-detail]').count()) {
   await domClick('[data-archive-detail]');
   await page.waitForFunction(() => !!document.querySelector('.archive-detail'), null, { timeout: 15000, polling: 100 });
@@ -262,8 +306,9 @@ if (await page.locator('[data-archive-detail]').count()) {
     moves: document.querySelectorAll('.archive-detail-move').length,
     grid: document.querySelectorAll('.archive-detail-grid > div').length,
     summary: !!document.querySelector('[data-copy-summary]'),
+    audit: (document.querySelector('.archive-detail')?.innerText || '').includes('审计状态'),
   }));
-  assert('archive-detail', detail.detail && detail.moves >= 1 && detail.grid >= 6 && detail.summary, JSON.stringify(detail));
+  assert('archive-detail', detail.detail && detail.moves >= 1 && detail.grid >= 6 && detail.summary && detail.audit, JSON.stringify(detail));
   await domClick('[data-archive-detail]');
   await page.waitForFunction(() => !document.querySelector('.archive-detail'), null, { timeout: 15000, polling: 100 });
   assert('archive-detail-toggle', (await page.locator('.archive-detail').count()) === 0);
@@ -339,8 +384,9 @@ const a11y = await page.evaluate(() => ({
   toasts: document.querySelector('#toasts')?.getAttribute('aria-live') || '',
   minimap: document.querySelector('#minimap')?.getAttribute('aria-label') || '',
   quicklookRole: document.querySelector('#quicklook')?.getAttribute('role') || '',
+  searchLive: document.querySelector('#search-results')?.getAttribute('aria-live') || '',
 }));
-assert('a11y-landmarks', a11y.canvas.length > 0 && a11y.search.length > 0 && a11y.importLabel === 'import-title' && a11y.importTitle && a11y.helpLabel === 'shortcut-title' && a11y.helpTitle && a11y.toasts === 'polite' && a11y.minimap.length > 0 && a11y.quicklookRole === 'dialog', JSON.stringify(a11y));
+assert('a11y-landmarks', a11y.canvas.length > 0 && a11y.search.length > 0 && a11y.importLabel === 'import-title' && a11y.importTitle && a11y.helpLabel === 'shortcut-title' && a11y.helpTitle && a11y.toasts === 'polite' && a11y.minimap.length > 0 && a11y.quicklookRole === 'dialog' && a11y.searchLive === 'polite', JSON.stringify(a11y));
 
 await page.focus('#btn-help');
 await page.click('#btn-help');
@@ -401,6 +447,58 @@ assert('a11y-archive-focus-trap', archiveFocus.initial && archiveFocus.trapped, 
 await page.keyboard.press('Escape');
 await page.waitForTimeout(120);
 assert('a11y-archive-focus-restore', await page.evaluate(() => document.activeElement?.id === 'btn-archive-history'));
+
+const culling = await page.evaluate(async () => {
+  const app = window.__lineagefs;
+  if (app.renderer.backend !== 'webgpu') return { skipped: true };
+  const cam = app.camera;
+  const sx = cam.x;
+  const sy = cam.y;
+  const sz = cam.zoom;
+  const f = [...app.files.values()][0];
+  const tx = f.pos_x + 48;
+  const ty = f.pos_y + 36;
+  cam.x = tx;
+  cam.y = ty;
+  cam.zoom = 2.5;
+  cam.targetX = tx;
+  cam.targetY = ty;
+  cam.targetZoom = 2.5;
+  cam.animating = false;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const visible = app.renderer.visibleCount;
+  const total = app.renderer.instanceCount;
+  const culled = app.renderer.culledDraw;
+  cam.x = sx;
+  cam.y = sy;
+  cam.zoom = sz;
+  cam.targetX = sx;
+  cam.targetY = sy;
+  cam.targetZoom = sz;
+  cam.animating = false;
+  return { skipped: false, visible, total, culled };
+});
+assert('webgpu-culling', culling.skipped || (culling.culled && culling.visible > 0 && culling.visible < culling.total), JSON.stringify(culling));
+
+await page.emulateMedia({ reducedMotion: 'reduce' });
+const reducedMotion = await page.evaluate(async () => {
+  const cam = window.__lineagefs.camera;
+  const sx = cam.x;
+  const sy = cam.y;
+  const sz = cam.zoom;
+  const tx = sx + 240;
+  const ty = sy + 160;
+  const tz = Math.min(8, Math.max(0.015, sz + 0.25));
+  cam.animateTo(tx, ty, tz, 420);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const style = getComputedStyle(document.querySelector('#btn-help'));
+  return {
+    media: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    instant: Math.abs(cam.x - tx) < 1e-6 && Math.abs(cam.y - ty) < 1e-6 && Math.abs(cam.zoom - tz) < 1e-6 && cam.animating === false,
+    transition: style.transitionDuration,
+  };
+});
+assert('prefers-reduced-motion', reducedMotion.media && reducedMotion.instant && parseFloat(reducedMotion.transition) < 0.01, JSON.stringify(reducedMotion));
 
 assert('no-csp-errors', !consoleErrors.some((t) => t.includes('Content Security Policy')), consoleErrors.filter((t) => t.includes('Content Security Policy')).slice(0, 2).join('; '));
 assert('no-page-errors', pageErrors.length === 0, pageErrors.slice(0, 2).join('; '));

@@ -2,6 +2,36 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.10 — 2026-12-31
+
+### Added
+
+- 维护 CLI：`lineagefs-daemon doctor --root ... --db ... [--web-dist ...] [--json]` 输出 SQLite `integrity_check`、文件/岛屿/栈/边统计、挂载根可读性、归档审计、web dist 与版本检查（错误/警告分类，存在 error 时退出非零）；`compact --db ... [--json]` 执行 WAL checkpoint(TRUNCATE) + `VACUUM` 并报告前后 DB 字节数；`audit --db ...` 输出结构化归档审计 JSON。
+- store 新增 `audit_archive()` 与 `ArchiveAudit` / `ArchiveAuditIssue`：检查 committed 事务归档文件缺失、原路径被占用，restored 事务归档残留/原文件缺失，以及未知状态；被后续 committed 事务重新归档同一路径的历史 restored 事务不会误报。
+- daemon 新增只读 `GET /api/archive/audit` 与 `GET /api/archive/export?format=json|markdown`（含事务/moves/审计摘要，Markdown 供人读）。
+- Web 归档历史面板新增“导出审计 JSON / 复制审计 Markdown”按钮、审计状态计数（`role="status" aria-live="polite"`）、事务审计问题徽章与详情“审计状态/问题列表”；搜索结果区域保留 `aria-live="polite"` 并纳入 E2E 断言。
+- 无障碍：归档预览对话框焦点陷阱与焦点归还（优先回到触发的“归档旧版本”按钮，否则回退到“归档历史”按钮）、`Enter` 确认 / `Esc` 取消键盘流程；`prefers-reduced-motion: reduce` 下 CSS 动画/过渡关闭（0.01ms）且 `Camera.animateTo/update` 直接到位；a11y 审计新增 reduced-motion 场景。
+- 发布脚本：`scripts/validate_release.py`（版本对齐 Cargo/Tauri/npm/docs、必需资产名、SHA256SUMS 完整性与全部摘要、`lineagefs-daemon --version`、`doctor` 校验 demo.db、二进制/压缩包本地路径泄漏扫描）；`scripts/sync_local_release.py`（下载/上游校验和解包/重扫 demo.db/文档同步/重算校验和/验证/重启 47820 一键同步）；release workflow 增加版本解析、tag 与版本一致性检查、`sha256sum -c` 与 validate_release 步骤，发布文件名动态取版本。
+- CI：macOS job 扩展运行 `cargo test -p lineagefs-daemon --lib --tests`；`scripts/package_release.py` 从 `Cargo.toml` 动态读取版本与安装包名并清理旧版本安装包。
+
+### Changed
+
+- 安全模型：除 `/api/health` 与静态资源外，所有 `/api/*` GET 与 POST 均要求本地 token（`X-LineageFS-Token` header、`lineagefs_token` cookie 或 `?token=` query，常量时间比较）；`/api/health` 放行并设置 `Set-Cookie: lineagefs_token=...; Path=/; HttpOnly; SameSite=Strict`，Web UI 的 GET/缩略图/raw/QuickLook 自动携带同源 cookie；WebSocket 仍校验 `?token=`。
+- Canvas2D：对屏幕尺寸 `<12px` 的卡片改用缓存的图集平均色 `fillRect` LOD（按 UV 区域缓存，避免每卡片 `drawImage`）；500k 同机对照 mid-zoom 31.3 → 96.2 fps、fit-all 45.0、focused 150.8、min-zoom 46.6 fps；WebGPU 500k（fit 163.0 / mid 165.0 / focused 161.4 / min 156.1）与 1M（fit 159.1 / mid 163.4 / focused 165.0 / min 144.2）无回归、零页面错误。
+- E2E 增至 **60 项**：新增 `archive-audit-api` / `archive-audit-ui` / `archive-preview-a11y` / `archive-preview-focus-restore` / `prefers-reduced-motion` / `webgpu-culling`，归档详情增加审计状态断言，`archive-preview-confirm` 改走焦点 + `Enter` 键盘确认。
+- 文档：README、`scripts/release_README.txt`、人工无障碍验收清单与第三阶段验收报告同步 v1.1.10；版本号统一为 `1.1.10`（Cargo workspace/Tauri/npm package-lock/安装包名 `LineageFS_1.1.10_x64-setup.exe` / `LineageFS_1.1.10_x64_en-US.msi`）。
+
+### Fixed
+
+- 归档审计对“还原后再次归档同一路径”的 restored 事务误报 `restored_archived_residual` / `restored_original_missing`：审计现在跳过被当前 committed 事务覆盖的历史 restored 路径，并新增 store 回归断言。
+- 模态焦点归还在触发元素不可用（如上下文菜单/`el.click()`）时回退到对应顶栏按钮，避免关闭对话框后焦点丢失。
+
+### Tests
+
+- `cargo test -p lineagefs-store --lib`：4 项（含 restore→re-archive 后 audit ok 断言）；`cargo test -p lineagefs-daemon --lib --tests`：15 项（lib 1 + incremental 2 + cli 2 + server_api 10，新增 GET token/health Set-Cookie/audit/export/doctor/compact/audit CLI 测试）；core 24 / gpu 4 / bridge 3。
+- E2E：WebGPU 60/60、强制 Canvas2D 60/60（含同一 daemon 重复运行审计一致性）；a11y：`TOTAL_VIOLATIONS=0`、`AX_TREE_FAILURES=0`、`MOTION_FAILURES=0`（初始页 + 快捷键/导入/归档历史/归档预览 + reduced motion 6 个场景）。
+- 发布前校验：`release/` v1.1.9 基线通过 `validate_release.py` 的版本/哈希/路径扫描（旧 daemon 无 doctor 命令除外）；v1.1.10 发布后由 release workflow 执行 `sha256sum -c` + `validate_release.py` 并同步本地 release。
+
 ## v1.1.9 — 2026-12-30
 
 ### Added

@@ -77,6 +77,8 @@ jobs:
         run: cargo check --workspace
       - name: Core and store tests
         run: cargo test -p lineagefs-core -p lineagefs-store --lib
+      - name: Daemon library, CLI and API tests
+        run: cargo test -p lineagefs-daemon --lib --tests
 
   e2e:
     runs-on: windows-latest
