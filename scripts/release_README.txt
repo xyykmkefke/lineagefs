@@ -1,10 +1,10 @@
-LineageFS v1.1.0 release bundle
+LineageFS v1.1.1 release bundle
 ================================
 
 Contents
 --------
 - lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore; includes topology import API and watcher suppression)
-- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.0 UI)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.1 UI)
 - demo_data/                120-file, 4-island demo corpus
 - demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 430 edges; daemon can rescan)
 - lineagefs-desktop.exe     Tauri v2 desktop shell (release build)
@@ -13,7 +13,7 @@ Contents
 - LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
 - SHA256SUMS.txt            SHA-256 checksums
 - LICENSE                   MIT license
-- CHANGELOG.md              v1.1.0 changelog
+- CHANGELOG.md              v1.1.1 changelog
 - docs/                     Chinese reports (including second-phase plan and acceptance report)
 
 Quick start
@@ -26,14 +26,17 @@ Quick start
    lineagefs-desktop.exe
    The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
 
-v1.1.0 highlights
+v1.1.1 highlights
 -----------------
 - Archive: full moves detail, 6-item summary, extension distribution, copy path/summary, restore confirmation bar, status filters (all/restorable/restored).
 - Search: 7 kind filter chips, result count/highlight, Up/Down/Enter/Esc keyboard navigation, "/" focus.
 - Shortcut help overlay: press "?" or use the sidebar button; 10 shortcuts; Esc closes.
 - Topology import: POST /api/import/topology (direct topology or {topology} wrapper, 64MB body limit); Web dialog with file picker, preview, warnings, invalid-JSON error, confirm import, refresh + fitAll.
 - Stability: archive/restore suppresses watcher events around the store operation (2.5s window + per-path filter), keeping 120/4/24/430 and stack IDs 1..24 stable; incremental stack rebuild now persists version-evolution edge changes to the store.
-- Quality: cargo check --workspace 0 warnings; scripts/check.sh one-shot checks; E2E 42/42; core 24 / store 3 / daemon 5 / gpu 4 / bridge 3 tests.
+- Quality: cargo check --workspace 0 warnings; scripts/check.sh one-shot checks; E2E 49/49; core 24 / store 3 / daemon 7 / gpu 4 / bridge 3 tests.
+- Security: loopback Host/Origin guard (non-loopback 403), canonical path checks for import/archive/restore/raw/thumbnail/open/atlas, Windows open uses explorer.
+- Accessibility: ARIA landmarks/dialogs, aria-live, focus trap + focus restore for help/import/archive dialogs, focus-visible styles.
+- Performance: CPU viewport culling in WebGPU renderer; 500k synthetic benchmark (fit 86.8 / mid 140.9 / focused 159.8 fps vs old 82.8 / 85.1 / 101.6); Tauri close reclaims daemon verified.
 
 Notes
 -----
@@ -48,5 +51,5 @@ Notes
 - MSI installer verified: silent per-user install (ALLUSERS=2 MSIINSTALLPERUSER=1 for non-admin shells), installed app starts its bundled daemon and loads the light table (screenshots/19-msi-installed-window.png).
 - /api/meta?compact=1 omits the edge list and returns edge_count (35.7MB vs 114.6MB for the real 100k graph).
 - --no-diff (with --no-watch) serves an existing DB snapshot without diffing roots on startup.
-- Deferred in v1.1.0: 500k synthetic stress test, WebGPU viewport culling/LOD, full security/accessibility audit, Tauri close-reclaims-daemon verification.
+- Deferred in v1.1.1: 1M stress test, 500k Canvas2D fallback benchmark, aggressive sampling LOD, full WCAG/screen-reader audit, local API token auth, Tauri CSP tightening.
 - GitHub Actions was blocked by account billing during this release; assets were built locally and uploaded via GitHub API.

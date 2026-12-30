@@ -99,12 +99,12 @@
 | 10 | E2E 扩至 30+ | P0 | ✅ | `npm run e2e`：42 passed / 0 failed |
 | 11 | 编译警告清理 | P1 | ✅ | `cargo check --workspace` 0 warning |
 | 12 | 一键检查脚本 | P1 | ✅ | `scripts/check.sh` |
-| 13 | 500k 合成压力测试 | P1 | ⏳ 未执行 | 优先功能与稳定性；如实标注未做 |
-| 14 | WebGPU 视口裁剪/LOD 评估 | P2 | ⏳ 未执行 | 现有 100k 指标保持；未做裁剪/LOD |
-| 15 | 安全/无障碍审计 | P1 | ⏳ 部分 | 仅回归回环/token/无页面错误；完整审计顺延 |
+| 13 | 500k 合成压力测试 | P1 | ✅ 补充完成 | `e2e/bench-500k.mjs`：500k 实例 fit 86.8 / mid 140.9 / focused 159.8 fps；详见《第二阶段补充验收报告》 |
+| 14 | WebGPU 视口裁剪/LOD 评估 | P2 | ✅ 补充完成 | CPU 视口裁剪 + 亚像素 LOD 保护；mid/focused 约 1.66×/1.57×，fit 不退化 |
+| 15 | 安全/无障碍审计 | P1 | ✅ 补充完成 | 移除 permissive CORS、Host/Origin 守卫、导入/归档/还原/缩略图路径校验；ARIA + 焦点陷阱 + 7 项 E2E；详见补充报告 |
 | 16 | 截图 20+ 与第二阶段报告 | P0 | ✅ | 截图共 24 张；`LineageFS-第二阶段验收报告.md` |
 | 17 | release 刷新 / v1.1.0（可选） | P1 | ✅ | 新 daemon/dist/Tauri 安装包/便携 zip/SHA256SUMS；`v1.1.0` 标签与 Release |
-| 18 | 清理与最终交接 | P0 | ✅ | 临时 daemon/目录清理；release demo 47820 运行；git 干净 |
+| 18 | 清理与最终交接 | P0 | ✅ | 临时 daemon/目录清理；release demo 47820 运行；git 干净；v1.1.1 刷新 |
 
 ## 4. 已知风险与应对
 
@@ -122,3 +122,12 @@
 - 未执行/顺延：500k 合成压力测试、WebGPU 视口裁剪/LOD、完整安全/无障碍审计、Tauri 关于/版本/关闭回收专项验证；原因与现状见《LineageFS-第二阶段验收报告.md》第 6 节。
 - 外部阻塞：GitHub Actions 因账户账单/额度被拒绝启动；本次 release 资产通过本地构建 + GitHub API 手动上传，账单恢复后应重新触发 CI/Release workflow 复核。
 - 详细证据、复测数字与复现命令见《LineageFS-第二阶段验收报告.md》。
+
+
+## 6. 补充收口（v1.1.1，2026-12-30）
+
+- 安全加固：移除 `CorsLayer::permissive()`，新增回环 Host/Origin 守卫中间件；非回环 Host/Origin 返回 403；拓扑导入拒绝挂载根外路径；`raw`/`thumbnail`/`open`/`atlas`/`archive`/`restore` 增加规范化路径校验；Windows 打开文件改用 `explorer`。
+- 无障碍：补齐 ARIA 语义/`aria-live`，三个浮层实现打开聚焦、Tab 焦点循环、关闭归还；E2E 新增 7 项无障碍断言，总数 49/49。
+- Tauri 关闭回收：release 桌面壳临时端口 47823 启动后关闭窗口，桌面壳与子 daemon 均退出、端口释放，仅保留 47820 release demo。
+- 500k 压测与裁剪：新增 `e2e/bench-500k.mjs`；WebGPU CPU 视口裁剪使 mid-zoom 85.1→140.9 fps、focused 101.6→159.8 fps，fit-all 基本持平（82.8→86.8 fps）。
+- 详细证据、残余风险与复现命令见《LineageFS-第二阶段补充验收报告.md》。

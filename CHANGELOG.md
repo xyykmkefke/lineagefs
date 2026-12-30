@@ -2,6 +2,48 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.1 — 2026-12-30
+
+### Added
+
+- 安全：`guard_local_request` 中间件，Host 必须为回环（`127.0.0.1`/`localhost`/`[::1]`），Origin（若存在）必须为回环或 Tauri origin，否则 403。
+- 安全：`canonical_under_roots` 规范化路径校验，覆盖 `raw`/`thumbnail`/`open`/`archive`/`restore`/`atlas`；拓扑导入拒绝挂载根之外的路径。
+- 无障碍：画布/搜索框/小地图/上下文菜单/QuickLook/归档历史/导入与快捷键对话框 ARIA 语义与 `aria-labelledby`；toasts `aria-live`；焦点可见轮廓。
+- 无障碍：快捷键帮助、导入对话框、归档历史打开聚焦、Tab 焦点循环、关闭归还焦点。
+- `packages/lighttable-web/e2e/bench-500k.mjs`：500k 合成实例 WebGPU 压测脚本。
+- `LineageFS-第二阶段补充验收报告.md` 与仓库 `docs/` 副本。
+
+### Changed
+
+- 移除 `CorsLayer::permissive()`，改为回环 Host/Origin 守卫；本地 API 不再允许任意外部网页跨域读取。
+- Windows 打开文件从 `cmd /C start "" <path>` 改为 `explorer <path>`；`/api/open` 成功响应不再返回绝对路径，失败返回通用错误；`/api/raw` 缺失文件返回通用 `file not found`。
+- `WebGPURenderer` 新增 CPU 视口裁剪与亚像素 LOD 保护：可见实例 ≤ 总数 75% 时仅绘制可见实例，否则全量绘制；相机未变化时复用缓存。
+- E2E 从 42 项扩至 49 项，新增 `a11y-landmarks`、`a11y-help-focus-trap/restore`、`a11y-import-focus-trap/restore`、`a11y-archive-focus-trap/restore`。
+- daemon 集成测试从 5 项增至 7 项（新增 `import_topology_rejects_paths_outside_roots`、`guard_blocks_non_loopback_host_and_origin`）。
+- 发布产物刷新为 v1.1.1：新 daemon、Web dist、Tauri 桌面壳/NSIS/MSI、便携 zip、SHA256SUMS。
+
+### Fixed
+
+- 拓扑导入后 `thumbnail`/`atlas` 可读取任意本地路径、`archive`/`restore` 可移动任意本地路径的问题：导入校验 + 路由规范化校验双重限制。
+- 符号链接逃逸：路径字符串位于挂载根内但真实目标在根外时，规范化校验拒绝读取/移动。
+- 对话框缺少焦点管理与焦点归还、画布/搜索/对话框缺少 ARIA 语义的问题。
+
+### Tests
+
+- `cargo check --workspace`：0 warning。
+- Rust 测试：core 24 / store 3 / daemon 7 / gpu 4 / bridge 3 通过；accuracy 5/5。
+- E2E：49/49 通过（release demo 47820，WebGPU 165fps / 20MB；结束状态 120/4/24/430）。
+- 500k 合成 WebGPU 压测（500,000 实例 / 24 MB 缓冲）：fit-all 86.8 fps、mid-zoom 140.9 fps、focused 159.8 fps、min-zoom 78.2 fps；旧 v1.1.0 对照 82.8 / 85.1 / 101.6 / 85.2 fps。
+- Tauri 关闭回收：临时端口 47823 启动 release 桌面壳，关闭窗口后桌面壳与子 daemon 均退出、端口释放。
+- 安全 curl 复测：normal health 200 / evil host 403 / evil origin 403 / loopback origin 200。
+
+### Known limitations / deferred
+
+- 1M 规模压测、500k Canvas2D 回退压测、更激进的采样 LOD 未做。
+- 本地 HTTP API 仍无 token（依赖回环 + Host/Origin 守卫）；Tauri `security.csp` 仍为 `null`；部分 store 错误可能携带路径。
+- 未做完整 WCAG 逐项审查与屏幕阅读器实测。
+- GitHub Actions 仍受账户账单阻塞；`v1.1.1` 资产通过本地构建 + GitHub API 手动上传。
+
 ## v1.1.0 — 2026-12-30
 
 ### Added

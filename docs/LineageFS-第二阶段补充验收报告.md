@@ -1,0 +1,114 @@
+# LineageFS · 第二阶段补充验收报告（安全 / 无障碍 / 500k / Tauri 回收）
+
+> 日期：2026-12-30
+> 范围：完成第二阶段计划中顺延的安全/无障碍审计、Tauri 关闭回收验证、500k 合成压测与 WebGPU 视口裁剪/LOD 评估，并发布 `v1.1.1`。
+> 原则：所有数字来自本机真实命令输出；未伪造结果；不扫描用户真实桌面/文档/下载目录；测试写入使用临时目录/临时 DB。
+
+## 1. 结论摘要
+
+- 安全加固：移除 `CorsLayer::permissive()`，新增回环 Host/Origin 守卫中间件；非回环 Host 或 Origin 返回 403；拓扑导入拒绝挂载根之外的路径；`raw` / `thumbnail` / `open` / `atlas` / `archive` / `restore` 增加规范化路径校验；Windows 打开文件改用 `explorer` 而非 `cmd /C start`。
+- 无障碍：补齐画布/搜索/小地图/对话框/状态区 ARIA 语义与 `aria-live`；三个浮层（快捷键、导入、归档历史）实现打开聚焦、Tab 焦点循环、关闭焦点归还；新增 7 项 E2E 无障碍断言，E2E 总数 **49/49 通过**。
+- Tauri 关闭回收：在临时端口 47823 启动 release 桌面壳，健康检查 `120 / 4 / 24 / 430`；发送关闭窗口后桌面壳与其子 daemon 均退出、端口释放，仅保留 47820 的 release demo daemon。
+- 500k 合成压测（WebGPU，500,000 实例 / 24 MB 实例缓冲）：新构建 fit-all **86.8 fps**、mid-zoom **140.9 fps**、focused **159.8 fps**、min-zoom **78.2 fps**；旧 v1.1.0 对照为 82.8 / 85.1 / 101.6 / 85.2 fps。视口裁剪在 mid/focused 视图带来约 **1.66× / 1.57×** 提升，fit-all 不退化。
+- 新增 `e2e/bench-500k.mjs` 可重复压测脚本；`cargo check --workspace` 0 warning；daemon 测试从 5 项增至 **7 项**（新增导入越界拒绝、Host/Origin 守卫）。
+- 发布 `v1.1.1`：新 daemon/Web dist/Tauri 安装包/便携 zip/SHA256SUMS，资产通过 GitHub API 手动上传（GitHub Actions 仍受账户账单阻塞）。
+
+## 2. 安全审计与修复
+
+### 2.1 发现与处理
+
+| 风险 | 处理 | 验证 |
+|---|---|---|
+| `CorsLayer::permissive()` 允许任意网页跨域读取本地 API（含 `/api/raw/{id}`、`/api/open`、`/api/archive` 等） | 移除 permissive CORS；新增 `guard_local_request` 中间件，Host 必须为 `127.0.0.1` / `localhost` / `[::1]`，Origin（若存在）必须为回环 origin 或 Tauri origin | 单测 `guard_blocks_non_loopback_host_and_origin`；curl 实测 evil host 403 / evil origin 403 / loopback origin 200 |
+| 导入拓扑可写入任意 `absolute_path`，随后被 `raw` / `thumbnail` / `archive` / `restore` 读取或移动 | `POST /api/import/topology` 在写入前校验所有节点路径必须在挂载根内；archive 校验旧版本路径；restore 校验归档源与原目标路径；thumbnail/raw/open/atlas 增加规范化校验 | 单测 `import_topology_rejects_paths_outside_roots`；既有导入往返测试通过 |
+| 符号链接逃逸（路径字符串在根内但真实目标在根外） | 新增 `canonical_under_roots`：词法前缀 + `canonicalize` 后 `starts_with` 校验；`atlas` 对存在的文件做同样校验，越界文件跳过 | 代码路径审查；`raw` / `thumbnail` / `open` / `archive` / `restore` 均走规范化校验 |
+| Windows `cmd /C start "" <path>` 的参数解析面 | 改为 `explorer <path>`，并返回不含绝对路径的通用错误 | 代码审查；`open_file` 响应仅返回 `{"opened":true}` |
+| 错误信息泄露绝对路径 | `raw` 缺失文件返回通用 `file not found`；`open` 失败返回通用 `failed to open file`；`/api/open` 成功响应不再返回 `path` | 代码审查 |
+| 本地 HTTP API 无 token（仅回环 + Origin/Host 守卫） | 保持回环绑定；WS 使用 `constant_time_eq` token；跨站请求被 Host/Origin 守卫拦截 | 记录为残余风险：本机其他进程仍可访问本地 API（符合本地优先工具模型） |
+
+### 2.2 复测命令与结果
+
+```text
+curl -s -o /dev/null -w 'normal health: %{http_code}\n' http://127.0.0.1:47824/api/health      -> 200
+curl -s -o /dev/null -w 'evil host: %{http_code}\n' -H 'Host: evil.example' ...                -> 403
+curl -s -o /dev/null -w 'evil origin: %{http_code}\n' -H 'Origin: https://evil.example' ...    -> 403
+curl -s -o /dev/null -w 'loopback origin: %{http_code}\n' -H 'Origin: http://127.0.0.1:47824'  -> 200
+```
+
+`cargo test -p lineagefs-daemon --tests`：7 passed（incremental 2 + server_api 5，含 `import_topology_rejects_paths_outside_roots`、`guard_blocks_non_loopback_host_and_origin`）。
+
+残余风险（如实记录）：
+- 本地 HTTP API 仍无 token 鉴权；同机其他进程可访问（已限制浏览器跨站/DNS rebinding 路径）。
+- Tauri `security.csp` 仍为 `null`；未在本轮收紧，避免破坏 WebGPU/内联脚本，后续可评估。
+- 部分 store 归档错误信息仍可能携带路径；仅本地回环响应可见。
+
+## 3. 无障碍与焦点管理
+
+### 3.1 改进
+
+- 语义：`canvas` 增加 `role="img"` 与中文 `aria-label`；搜索框增加 `aria-label` / `aria-controls` / `aria-expanded`；小地图、上下文菜单、QuickLook、归档历史、导入/快捷键对话框增加角色与 `aria-labelledby`；`#toasts` 增加 `aria-live="polite"`；连接状态 `role="status"`。
+- 键盘焦点：新增 `rememberModalFocus` / `restoreModalFocus` / `focusModal` / `trapModalFocus` / `activeDialog`；快捷键帮助、导入对话框、归档历史打开时聚焦首个可聚焦控件，Tab 在对话框内循环，Esc/关闭按钮关闭后焦点归还触发按钮。
+- 视觉：新增 `:focus-visible` 2px 琥珀色轮廓（按钮、搜索项、筛选 chip、卡片标签、对话框控件）；搜索框保留边框/外发光焦点样式。
+- 搜索结果：增加 `aria-selected` 与输入框 `aria-expanded` 状态。
+
+### 3.2 E2E 验证
+
+E2E 从 42 项扩至 **49 项**，新增：
+
+- `a11y-landmarks`：画布/搜索/小地图/对话框标题关联/`aria-live`/QuickLook 角色。
+- `a11y-help-focus-trap`、`a11y-help-focus-restore`：快捷键浮层初始聚焦、Tab 循环 14 次不逃逸、Esc 后焦点回到 `#btn-help`。
+- `a11y-import-focus-trap`、`a11y-import-focus-restore`：导入对话框焦点循环与归还。
+- `a11y-archive-focus-trap`、`a11y-archive-focus-restore`：归档历史焦点循环与归还。
+
+`npm run e2e` 在临时新构建 daemon（47824，debug）上 **49 passed / 0 failed**；正式 release demo 复跑见第 6 节。
+
+## 4. Tauri 关闭回收 daemon 验证
+
+使用 release 桌面壳 `release/lineagefs-desktop.exe`，临时端口 47823、临时 DB `~/.capy/work/tauri-close/demo.db`、root 指向 `release/demo_data`：
+
+| 阶段 | 进程/端口 |
+|---|---|
+| 启动后 | `lineagefs-desktop` PID 24556（窗口句柄 1050982）；子 daemon PID 10540 监听 47823；health `120 / 4 / 24 / 430`；release demo daemon PID 24156 监听 47820 |
+| 调用 `CloseMainWindow()` 后 3 秒 | 桌面壳 24556 与子 daemon 10540 均退出；47823 不再监听；仅剩 release demo daemon 24156 |
+
+结论：窗口关闭时 Tauri `on_window_event(Destroyed)` 的 `child.kill()/wait()` 生效，子 daemon 被回收。
+
+## 5. 500k 合成压测与 WebGPU 视口裁剪 / LOD
+
+### 5.1 实现
+
+- `WebGPURenderer` 新增 CPU 视口裁剪：缓存实例 CPU 视图；相机变化时按 `camera.visibleBounds`（含 64px 屏幕边距）与亚像素阈值筛选可见实例；可见数 ≤ 总数 75% 时写入裁剪缓冲并仅绘制可见实例，否则直接绘制全量实例缓冲；相机未变化时复用缓存键不重复扫描。
+- 亚像素 LOD 保护：屏幕尺寸小于 1.2px 的卡片跳过绘制；正常 UI 最小缩放 0.015 下 96×72 卡片为 1.44px，仍可见；fit-all 不会误隐藏全部卡片。
+- Canvas2D 回退此前已有视口裁剪与 `sw/sh < 2` 跳过；本轮仅对 WebGPU 增加裁剪。
+
+### 5.2 压测方法
+
+`packages/lighttable-web/e2e/bench-500k.mjs`：Edge headless WebGPU，页面加载 demo 后通过 `__lineagefs.renderer.setInstances` 注入 500,000 个合成实例（1000×500 网格，96×72 卡片，24 MB 实例缓冲），分别采样 fit-all / mid-zoom(0.08) / focused(1.0) / min-zoom(0.015) 的 fps（6 次 × 550ms 平均）与 VRAM 统计；每轮独立启动/关闭浏览器。
+
+### 5.3 结果（同一机器连续对照）
+
+| 视图 | 旧 v1.1.0（无裁剪） | 新构建（CPU 视口裁剪） | 变化 |
+|---|---:|---:|---:|
+| fit-all（全部 500k 可见） | 82.8 fps | 86.8 fps | 基本持平 |
+| mid-zoom 0.08 | 85.1 fps | 140.9 fps | +65.6% |
+| focused 1.0 | 101.6 fps | 159.8 fps | +57.3% |
+| min-zoom 0.015 | 85.2 fps | 78.2 fps | 基本持平（全量绘制） |
+
+- 注入耗时：约 22.5–42.3 ms（页面内构造 Float32Array + 上传）；WebGPU 后端；`renderer.stats.vramBytes` 显示 20 MB（图集 + 4 MB 固定预算）；500k 实例缓冲另占 24 MB（裁剪缓冲按需分配，最多再约 24 MB），实际 GPU 缓冲合计约 44 MB，仍远低于 384 MB 硬上限。
+- 说明：`vramBytes` 指标未计入实例/裁剪缓冲，报告如实记录实际缓冲估算；未执行 500k Canvas2D 回退压测。
+
+## 6. 最终验证（v1.1.1 发布前）
+
+- `cargo check --workspace`：0 warning。
+- Rust 测试：core 24 / store 3 / daemon 7 / gpu 4 / bridge 3 通过；accuracy 5/5。
+- E2E：49/49 通过（release demo 47820，新 release daemon + 新 Web dist；WebGPU 165fps / 20MB；结束状态 `120 / 4 / 24 / 430`）。
+- `release/SHA256SUMS.txt`：`sha256sum -c` 全部通过（条数见发布目录文件）。
+- release demo：`http://127.0.0.1:47820/`，干净 DB `120 文件 / 4 岛屿 / 24 栈 / 430 边`。
+- 临时测试 daemon 47823/47824 与临时目录已清理；C 盘空间已复核。
+
+## 7. 仍未做 / 后续建议
+
+- 500k Canvas2D 回退压测、1M 规模压测未做。
+- 更激进的 LOD（如远缩放时以点/采样绘制代替全部卡片）未实现；当前策略是“视口裁剪 + 亚像素保护”，保证不误隐藏可见卡片。
+- Tauri CSP 收紧、本地 API token 鉴权、归档错误信息去路径化可作为后续安全迭代。
+- GitHub Actions 账单恢复后应重新触发 CI/Release workflow 复核 `v1.1.1`。
