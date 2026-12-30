@@ -60,7 +60,7 @@
 
 ### 工作区发布物（仓库外）
 
-- `../release/`：`lineagefs-daemon.exe`（含拓扑导入与 watcher 抑制）、`lineagefs-desktop.exe`、`LineageFS_0.1.0_x64-setup.exe`（NSIS）、`LineageFS_0.1.0_x64_en-US.msi`、`LineageFS-portable-win64.zip`、`lighttable-web-dist.zip`、`demo_data.zip`、`demo.db`（干净 120 文件 / 4 岛屿 / 24 栈 / 430 边）、`docs/`、`LICENSE`、`CHANGELOG.md`、`SHA256SUMS.txt`。
+- `../release/`：`lineagefs-daemon.exe`（含拓扑导入与 watcher 抑制）、`lineagefs-desktop.exe`、`LineageFS_0.1.0_x64-setup.exe`（NSIS）、`LineageFS_0.1.0_x64_en-US.msi`、`LineageFS-portable-win64.zip`、`lighttable-web-dist.zip`、`demo_data.zip`、`demo.db`（干净 120 文件 / 4 岛屿 / 24 栈 / 436 边）、`docs/`、`LICENSE`、`CHANGELOG.md`、`SHA256SUMS.txt`。
 - `../screenshots/` 24 张：扫描、WebGPU 看片台、100k 真实/合成图、归档历史/详情/还原确认、搜索筛选、快捷键帮助、拓扑导入预览、Tauri 安装窗口、daemon 启动失败错误页、MSI 安装窗口等。
 - 顶层八份中文报告：交接全案、构建验收报告、复查评估、调研报告、15 小时自主工作计划、第二阶段 15 小时自主工作计划、第二阶段验收报告与第二阶段补充验收报告；仓库内 `docs/` 保存副本。
 
@@ -172,10 +172,10 @@ python scripts/package_release.py
 | 无障碍 | 画布/搜索/小地图/对话框 ARIA 与 aria-live；快捷键/导入/归档浮层焦点陷阱与归还；7 项 E2E 断言通过；axe-core WCAG 2A/2AA 审计 0 violations（初始页 + 3 个对话框） |
 | watcher 增量 <50 ms | 最终 release daemon：冷态首次 create 10.9–12.5 ms；热态 create 10.3 ms / modify 0.11–0.15 ms / delete 1.1–2.2 ms |
 | 零侵入 | `demo_data` 120 文件扫描前后 SHA-256 变更 0 |
-| 归档/还原 | 归档历史 API/UI、详情、状态筛选、确认还原、`reload_engine` 死锁修复均已验证；watcher 抑制后归档/还原保持 120/4/24/430 且栈 ID 1..24 不变 |
+| 归档/还原 | 归档历史 API/UI、详情、状态筛选、确认还原、`reload_engine` 死锁修复均已验证；watcher 抑制后归档/还原保持 120/4/24/436 且栈 ID 1..24 不变 |
 | Tauri 桌面壳 | `cargo check` + `tauri build --bundles nsis` / `msi` 通过；NSIS 5.0 MB + MSI 7.1 MB；NSIS 已静默安装并启动（120/4/24/436）；MSI 已静默安装并启动，安装版 daemon 健康（120/4/24/435，WebGPU 82fps / 20MB）；daemon 启动失败错误页已实测（`screenshots/18-tauri-error-page.png`）；安装窗口截图 `screenshots/17`、`screenshots/19`；关闭回收验证：临时端口 47823 启动后关闭窗口，桌面壳与子 daemon 均退出、端口释放 |
 | 发布校验 | `release/SHA256SUMS.txt` 全部通过 `sha256sum -c`（v1.1.1 刷新后条数见 `release/SHA256SUMS.txt`） |
-| 本地演示 | release daemon 运行于 `http://127.0.0.1:47820/`（120 文件 / 4 岛屿 / 24 栈 / 430 边） |
+| 本地演示 | release daemon 运行于 `http://127.0.0.1:47820/`（v1.1.8 CI 产物；120 文件 / 4 岛屿 / 24 栈 / 436 边） |
 
 复现命令见[快速开始](#快速开始)；完整验收细节见 `docs/LineageFS-构建验收报告.md`、`docs/LineageFS-交接全案-v1.0.0.md`、`docs/LineageFS-第二阶段验收报告.md` 与 `docs/LineageFS-第二阶段补充验收报告.md`。
 
