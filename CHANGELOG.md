@@ -2,6 +2,14 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.4 — 2026-12-30
+
+### Changed
+
+- `Canvas2DRenderer` 小卡片快速路径：屏幕尺寸 <28px 的卡片跳过 `save`/`roundRect`/`clip`/`restore`，直接 `drawImage`，仅高亮或版本栈卡片绘制简单描边；普通小卡片不再绘制低对比边框。
+- 500k Canvas2D 回退压测：mid-zoom 约 2 万卡片从 2.8 fps 提升到 15.8 fps（约 5.6×）；focused 99 fps；fit-all/min-zoom 仍跳过 <2px 卡片（65.2 / 120.3 fps 背景）。
+- E2E 保持 50/50 通过；发布 `v1.1.4`（标签触发 Release workflow 自动发布）。
+
 ## v1.1.3 — 2026-12-30
 
 ### Added

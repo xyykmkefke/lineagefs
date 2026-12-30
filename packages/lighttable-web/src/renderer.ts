@@ -606,6 +606,30 @@ export class Canvas2DRenderer implements Renderer {
       if (sw < 2 || sh < 2) continue;
       const highlight = data[f + 9];
       const stackDepth = data[f + 8];
+      let border = 'rgba(255,255,255,0.16)';
+      if (highlight === 1) border = '#ffd27a';
+      else if (highlight === 2) border = '#f59e0b';
+      else if (highlight === 3) border = '#06b6d4';
+      else if (highlight === 4) border = '#ee4d99';
+      else if (stackDepth > 0) border = 'rgba(245,158,11,0.65)';
+      if (sw < 28 || sh < 28) {
+        if (atlasCanvas) {
+          const u0 = data[f + 4] * atlasCanvas.width;
+          const v0 = data[f + 5] * atlasCanvas.height;
+          const u1 = data[f + 6] * atlasCanvas.width;
+          const v1 = data[f + 7] * atlasCanvas.height;
+          ctx.drawImage(atlasCanvas, u0, v0, u1 - u0, v1 - v0, sx, sy, sw, sh);
+        } else {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(sx, sy, sw, sh);
+        }
+        if (highlight > 0 || stackDepth > 0) {
+          ctx.strokeStyle = border;
+          ctx.lineWidth = highlight > 0 ? 1.5 : 1;
+          ctx.strokeRect(sx, sy, sw, sh);
+        }
+        continue;
+      }
       ctx.save();
       ctx.beginPath();
       const r = Math.min(9 * camera.zoom, sw / 2, sh / 2);
@@ -622,12 +646,6 @@ export class Canvas2DRenderer implements Renderer {
         ctx.fillRect(sx, sy, sw, sh);
       }
       ctx.restore();
-      let border = 'rgba(255,255,255,0.16)';
-      if (highlight === 1) border = '#ffd27a';
-      else if (highlight === 2) border = '#f59e0b';
-      else if (highlight === 3) border = '#06b6d4';
-      else if (highlight === 4) border = '#ee4d99';
-      else if (stackDepth > 0) border = 'rgba(245,158,11,0.65)';
       ctx.strokeStyle = border;
       ctx.lineWidth = highlight > 0 ? 2 : 1;
       ctx.beginPath();

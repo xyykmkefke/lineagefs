@@ -130,3 +130,10 @@ E2E 从 42 项扩至 **49 项**，新增：
 - 1M WebGPU 合成压测（1,000,000 实例 / 48 MB 实例缓冲）：fit-all 80.5 fps / mid-zoom 152.4 fps / focused 163.4 fps / min-zoom 85 fps；注入 46.9 ms。
 - 500k Canvas2D 回退：fit-all/min-zoom 跳过 <2px 卡片（97.7 / 123.8 fps 背景）；mid-zoom 约 2 万卡片 2.8 fps；focused 154.4 fps；已记录为已知限制。
 - 发布 `v1.1.3`：标签触发 Release workflow 自动构建与发布。
+
+
+### 8.3 Canvas2D 优化（v1.1.4）
+
+- `Canvas2DRenderer` 对屏幕尺寸 <28px 的卡片走快速路径：跳过 `save` / `roundRect` / `clip` / `restore`，直接 `drawImage`，仅高亮或版本栈卡片绘制简单描边。
+- 500k Canvas2D 回退压测：mid-zoom（约 2 万卡片）从 2.8 fps 提升到 15.8 fps（约 5.6×）；focused 99 fps；fit-all/min-zoom 仍跳过 <2px 卡片（65.2 / 120.3 fps 背景）。
+- WebGPU E2E 50/50 保持通过；发布 `v1.1.4`。
