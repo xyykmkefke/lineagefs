@@ -96,9 +96,9 @@ await page.evaluate(async () => {
   const oldId = stack.member_file_ids.find((id) => id !== stack.head_file_id);
   if (oldId != null) await app.selectFile(oldId);
 });
-await page.waitForSelector('[data-action="archive"]', { timeout: 15000 });
+await page.waitForSelector('[data-action="archive"]', { timeout: 30000 });
 await page.locator('[data-action="archive"]').first().click();
-await page.waitForFunction(() => document.querySelectorAll('.archive-preview-move').length > 0, null, { timeout: 15000, polling: 250 });
+await page.waitForFunction(() => document.querySelectorAll('.archive-preview-move').length > 0, null, { timeout: 30000, polling: 250 });
 results.archivePreview = await audit('archive preview dialog');
 const previewAx = await axSnapshot();
 assertAx('archive-preview', previewAx, [

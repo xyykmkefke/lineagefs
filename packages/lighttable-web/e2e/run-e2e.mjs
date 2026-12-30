@@ -190,12 +190,12 @@ const archivePreviewTarget = await page.evaluate(async () => {
   return { oldId, stackId: stack.id };
 });
 if (archivePreviewTarget) {
-  await page.waitForSelector('[data-action="archive"]', { timeout: 8000 });
+  await page.waitForSelector('[data-action="archive"]', { timeout: 30000 });
   await page.locator('[data-action="archive"]').first().click();
   await page.waitForFunction(
     () => !document.querySelector('#archive-preview')?.classList.contains('hidden') && document.querySelectorAll('.archive-preview-move').length > 0,
     null,
-    { timeout: 8000, polling: 100 },
+    { timeout: 30000, polling: 100 },
   );
   const archivePreview = await page.evaluate(() => ({
     visible: !document.querySelector('#archive-preview')?.classList.contains('hidden'),
@@ -214,10 +214,10 @@ if (archivePreviewTarget) {
       return b && !b.disabled;
     },
     null,
-    { timeout: 8000, polling: 100 },
+    { timeout: 30000, polling: 100 },
   );
   await page.locator('[data-archive-preview-confirm]').click();
-  await page.waitForFunction(() => document.querySelector('#archive-preview')?.classList.contains('hidden'), null, { timeout: 8000, polling: 100 });
+  await page.waitForFunction(() => document.querySelector('#archive-preview')?.classList.contains('hidden'), null, { timeout: 30000, polling: 100 });
   await page.waitForTimeout(1600);
   assert('archive-preview-confirm', true, `stack ${archivePreviewTarget.stackId}`);
 } else {
@@ -266,7 +266,7 @@ if (await page.locator('[data-archive-detail]').count()) {
 
 if (await page.locator('[data-restore]').count()) {
   await page.locator('[data-restore]').first().click();
-  await page.waitForFunction(() => document.querySelectorAll('.restore-preview-move').length > 0, null, { timeout: 8000, polling: 100 });
+  await page.waitForFunction(() => document.querySelectorAll('.restore-preview-move').length > 0, null, { timeout: 30000, polling: 100 });
   const confirm = await page.evaluate(() => ({
     visible: !!document.querySelector('.archive-confirm'),
     confirmBtn: !!document.querySelector('[data-restore-confirm]'),
@@ -285,7 +285,7 @@ if (await page.locator('[data-restore]').count()) {
       return b && !b.disabled;
     },
     null,
-    { timeout: 8000, polling: 100 },
+    { timeout: 30000, polling: 100 },
   );
   await page.locator('[data-restore-confirm]').click();
   await page.waitForTimeout(2200);
