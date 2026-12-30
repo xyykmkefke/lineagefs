@@ -21,6 +21,7 @@
 - E2E 从 42 项扩至 49 项，新增 `a11y-landmarks`、`a11y-help-focus-trap/restore`、`a11y-import-focus-trap/restore`、`a11y-archive-focus-trap/restore`。
 - daemon 集成测试从 5 项增至 7 项（新增 `import_topology_rejects_paths_outside_roots`、`guard_blocks_non_loopback_host_and_origin`）。
 - 发布产物刷新为 v1.1.1：新 daemon、Web dist、Tauri 桌面壳/NSIS/MSI、便携 zip、SHA256SUMS。
+- 仓库转为公开：Git 历史与当前树已清理个人路径/邮箱（提交作者统一为 GitHub noreply）；`ci.yml` 增加 `workflow_dispatch` 与 `contents: read`，`bench-100k.yml` 增加 `contents: read`。
 
 ### Fixed
 

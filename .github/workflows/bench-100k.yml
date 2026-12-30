@@ -3,6 +3,9 @@ name: bench-100k
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   bench:
     runs-on: ubuntu-latest
