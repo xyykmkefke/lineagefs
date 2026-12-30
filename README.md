@@ -21,7 +21,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 项目名 | LineageFS |
-| 版本 | v1.1.6（发布标签 `v1.1.6`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
+| 版本 | v1.1.7（发布标签 `v1.1.7`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
 | 仓库位置 | 工作区子目录 `lineagefs/`（本文件所在目录即仓库根目录） |
 | 远端 | `origin` → `https://github.com/xyykmkefke/lineagefs.git`（private） |
 | 状态 | 公开仓库 + 标准 Runner 自动发布；CSP、安全/无障碍、500k/1M 压测、WebGPU 视口裁剪；E2E 50 项 |
@@ -49,6 +49,7 @@
 | `packages/lighttable-web` | Vite + TypeScript + WebGPU 光学看片台（Canvas2D 回退）：悬停血缘弧、检查器、QuickLook（PDF/图片/代码/Markdown/表格/演示/文档）、版本胶片、GPU wipe diff、搜索 kind 筛选/计数高亮/键盘导航、快捷键帮助浮层、右键菜单、小地图、岛屿聚焦、归档详情/状态筛选/确认还原、拓扑导入预览与确认、PdfDecomp 深链 |
 | `packages/lighttable-web/e2e/run-e2e.mjs` | 可重复 Playwright E2E（50 项），覆盖加载、WebGPU、fps/VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱、CSP 与无页面错误 |
 | `packages/lighttable-web/e2e/bench-500k.mjs` | 合成实例压测脚本（默认 500k，可设 `LINEAGEFS_SYNTHETIC=1000000`；`LINEAGEFS_FORCE_CANVAS2D=1` 测 Canvas2D 回退）：采样 fit-all / mid-zoom / focused / min-zoom fps 与 VRAM |
+| `packages/lighttable-web/e2e/a11y-audit.mjs` | axe-core WCAG 2A/2AA 自动审计：初始页 + 快捷键/导入/归档对话框；`LINEAGEFS_A11Y_STRICT=1` 有违规即失败 |
 | `packages/shell-desktop/src-tauri` | Tauri v2 桌面壳：启动并守护 daemon、加载看片台；daemon 启动失败时显示中文错误页；打包资源含 web dist、daemon、demo_data |
 | `tests/bench_corpus` | 混合语料生成器（100k/120 demo）、版本栈准确率门、SHA-256 目录树工具 |
 | `benchmarks/` | 100k 冷扫描实测 JSON/日志（Desktop 首次、重跑、优化最佳、优化最终） |
@@ -168,7 +169,7 @@ python scripts/package_release.py
 | 1M 合成视图（WebGPU） | fit-all 80.5 fps / mid-zoom 152.4 fps / focused 163.4 fps / min-zoom 85 fps；注入 46.9 ms；实例缓冲 48 MB |
 | 500k Canvas2D 回退 | 小卡片（<28px）快速路径 + <2px 卡片 1/8 采样点阵显示：fit-all 48.3 fps / mid-zoom 20.3 fps（原 2.8）/ focused 159.7 fps / min-zoom 48.5 fps |
 | 安全审计 | 非回环 Host/Origin 403；导入越界路径 400；raw/thumbnail/open/archive/restore/atlas 规范化路径校验；Windows 打开文件改用 explorer；页面 meta CSP（default-src self / script-src self / object-src none / frame-src none） |
-| 无障碍 | 画布/搜索/小地图/对话框 ARIA 与 aria-live；快捷键/导入/归档浮层焦点陷阱与归还；7 项 E2E 断言通过 |
+| 无障碍 | 画布/搜索/小地图/对话框 ARIA 与 aria-live；快捷键/导入/归档浮层焦点陷阱与归还；7 项 E2E 断言通过；axe-core WCAG 2A/2AA 审计 0 violations（初始页 + 3 个对话框） |
 | watcher 增量 <50 ms | 最终 release daemon：冷态首次 create 10.9–12.5 ms；热态 create 10.3 ms / modify 0.11–0.15 ms / delete 1.1–2.2 ms |
 | 零侵入 | `demo_data` 120 文件扫描前后 SHA-256 变更 0 |
 | 归档/还原 | 归档历史 API/UI、详情、状态筛选、确认还原、`reload_engine` 死锁修复均已验证；watcher 抑制后归档/还原保持 120/4/24/430 且栈 ID 1..24 不变 |
@@ -211,7 +212,7 @@ python scripts/package_release.py
 - 看片台已完成 500k/1M WebGPU 合成压测与 CPU 视口裁剪/亚像素保护；500k Canvas2D 回退经小卡片快速路径与 <2px 采样点阵优化后 fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps；更激进的 WebGPU 采样 LOD 尚未实现。
 - 桌面壳暂无自动更新/版本检查；归档事务 diff 预览尚未实现；拓扑 JSON 导入 UI 已在第二阶段实现。
 - 安全残余：本地 HTTP API 仍无 token（依赖回环 + Host/Origin 守卫）；Tauri `security.csp` 已收紧为与页面 meta CSP 一致；部分 store 错误可能携带路径。
-- 无障碍已补 ARIA/焦点陷阱/焦点可见样式，但未做完整 WCAG 逐项审查与屏幕阅读器实测。
+- 无障碍已补 ARIA/焦点陷阱/焦点可见样式，axe-core WCAG 2A/2AA 自动审计 0 violations；未做人工屏幕阅读器实测与完整 WCAG 逐项人工审查。
 - CI 在 Linux 上对 Tauri 做 `cargo check`（使用占位资源）；Windows 安装包构建需本地执行。
 - 发布二进制与安装包位于工作区 `../release/`，不随源码仓库提交。
 
@@ -235,6 +236,7 @@ python scripts/package_release.py
 - **v1.1.4 · Canvas2D 小卡片优化**：<28px 卡片跳过 save/clip/roundRect 走 drawImage + 简单描边快速路径；500k Canvas2D mid-zoom 2.8→15.8 fps；发布 `v1.1.4`。
 - **v1.1.5 · Canvas2D 采样点阵**：<2px 卡片按 1/8 采样绘制 1.5px 点阵（不再整片空白）；500k Canvas2D fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps / min-zoom 48.5 fps；发布 `v1.1.5`。
 - **v1.1.6 · Canvas2D E2E 与 Tauri CSP**：E2E 支持 `LINEAGEFS_FORCE_CANVAS2D=1`，WebGPU 与 Canvas2D 回退均 50/50；Tauri `app.security.csp` 收紧为与页面 meta CSP 一致；发布 `v1.1.6`。
+- **v1.1.7 · axe-core 无障碍审计**：新增 `npm run a11y`（axe-core WCAG 2A/2AA）；修复归档筛选 `role=tab` 缺少 `tablist` 父级（critical）；初始页与快捷键/导入/归档对话框 0 violations；发布 `v1.1.7`。
 
 ## 目录
 

@@ -151,3 +151,11 @@ E2E 从 42 项扩至 **49 项**，新增：
 - E2E 支持 `LINEAGEFS_FORCE_CANVAS2D=1`；WebGPU 模式 50/50 通过，Canvas2D 回退模式同样 50/50 通过（`backend=canvas2d`、VRAM 4 MB）。
 - Tauri `app.security.csp` 收紧为与页面 meta CSP 一致的策略字符串，消除 `csp: null` 残余项。
 - 发布 `v1.1.6`。
+
+
+### 8.6 axe-core 无障碍审计（v1.1.7）
+
+- 新增 `e2e/a11y-audit.mjs` 与 `npm run a11y`，引入 `axe-core` 4.14.1（devDependency），按 WCAG 2A/2AA 审计初始页、快捷键帮助、导入对话框、归档历史对话框。
+- 发现并修复 1 项 critical：归档筛选按钮 `role="tab"` 缺少 `role="tablist"` 父级（`aria-required-parent`）；`#archive-filters` 增加 `role="tablist" aria-label="归档状态筛选"`。
+- 复测：初始页 22 passes / 0 violations；快捷键帮助 22 / 0；导入对话框 22 / 0；归档历史 24 / 0；`TOTAL_VIOLATIONS=0`。
+- E2E 保持 50/50 通过；发布 `v1.1.7`。

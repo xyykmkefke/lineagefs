@@ -1621,7 +1621,7 @@ async function openArchiveHistory() {
   archiveConfirmId = null;
   rememberModalFocus();
   host.classList.remove('hidden');
-  host.innerHTML = `<div class="archive-panel" role="dialog" aria-modal="true" aria-label="归档事务历史"><div class="archive-head"><div><h2>归档事务历史</h2><small>显式归档 · 可还原 · 原始文件零改动</small></div><button class="archive-close" data-archive-close>关闭</button></div><div class="archive-tools"><div class="archive-filters" id="archive-filters"></div><span class="archive-count" id="archive-count"></span></div><div class="archive-list"><div class="archive-empty">加载归档事务…</div></div></div>`;
+  host.innerHTML = `<div class="archive-panel" role="dialog" aria-modal="true" aria-label="归档事务历史"><div class="archive-head"><div><h2>归档事务历史</h2><small>显式归档 · 可还原 · 原始文件零改动</small></div><button class="archive-close" data-archive-close>关闭</button></div><div class="archive-tools"><div class="archive-filters" id="archive-filters" role="tablist" aria-label="归档状态筛选"></div><span class="archive-count" id="archive-count"></span></div><div class="archive-list"><div class="archive-empty">加载归档事务…</div></div></div>`;
   focusModal(host);
   try {
     const res = await getArchiveHistory();

@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.7 — 2026-12-30
+
+### Added
+
+- `e2e/a11y-audit.mjs` 与 `npm run a11y`：引入 `axe-core` 4.14.1（devDependency），按 WCAG 2A/2AA 审计初始页、快捷键帮助、导入对话框、归档历史对话框；`LINEAGEFS_A11Y_STRICT=1` 时有违规返回非零。
+
+### Fixed
+
+- 归档历史筛选按钮 `role="tab"` 缺少 `role="tablist"` 父级（axe `aria-required-parent` critical）：`#archive-filters` 增加 `role="tablist" aria-label="归档状态筛选"`。
+
+### Tests
+
+- `npm run a11y`：初始页 passes=22 violations=0；快捷键帮助 passes=22 violations=0；导入对话框 passes=22 violations=0；归档历史 passes=24 violations=0；TOTAL_VIOLATIONS=0。
+- E2E 保持 50/50 通过；发布 `v1.1.7`（标签触发 Release workflow 自动发布）。
+
 ## v1.1.6 — 2026-12-30
 
 ### Added
