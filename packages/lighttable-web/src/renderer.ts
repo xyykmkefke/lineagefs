@@ -385,12 +385,15 @@ export class WebGPURenderer implements Renderer {
     const data = this.cpuInstances;
     const count = this.instanceCount;
     const minWorld = 1.2 / zoom;
+    const sampleMask = 2.2 / zoom;
     let visible = 0;
     for (let i = 0; i < count; i++) {
       const f = i * 12;
       const w = data[f + 2];
       const h = data[f + 3];
-      if (Math.max(w, h) < minWorld) continue;
+      const size = Math.max(w, h);
+      if (size < minWorld) continue;
+      if (size < sampleMask && (i & 3) !== 0) continue;
       const x = data[f];
       const y = data[f + 1];
       if (x + w < minX || x > maxX || y + h < minY || y > maxY) continue;
@@ -420,7 +423,9 @@ export class WebGPURenderer implements Renderer {
       const f = i * 12;
       const w = data[f + 2];
       const h = data[f + 3];
-      if (Math.max(w, h) < minWorld) continue;
+      const size = Math.max(w, h);
+      if (size < minWorld) continue;
+      if (size < sampleMask && (i & 3) !== 0) continue;
       const x = data[f];
       const y = data[f + 1];
       if (x + w < minX || x > maxX || y + h < minY || y > maxY) continue;

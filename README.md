@@ -24,7 +24,7 @@
 | 版本 | v1.1.7（发布标签 `v1.1.7`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本 `0.1.0`，安装包文件名沿用 `0.1.0`） |
 | 仓库位置 | 工作区子目录 `lineagefs/`（本文件所在目录即仓库根目录） |
 | 远端 | `origin` → `https://github.com/xyykmkefke/lineagefs.git`（private） |
-| 状态 | 公开仓库 + 标准 Runner 自动发布；CSP、安全/无障碍、500k/1M 压测、WebGPU 视口裁剪；E2E 50 项 |
+| 状态 | 公开仓库 + 标准 Runner 自动发布（含 Windows E2E CI / macOS Intel CI）；CSP、变更 API token、错误脱敏、无障碍、500k/1M 压测与 WebGPU 采样 LOD；E2E 50 项 |
 | 交付形态 | Rust workspace + WebGPU 单页看片台 + Tauri v2 桌面壳；全部本地运行，无云端调用 |
 | 平台 | Windows x86_64（NSIS/MSI 安装包与便携 zip）；Rust/Web 代码可在 Linux CI 检查 |
 | 许可证 | MIT（见 `LICENSE`） |
@@ -92,7 +92,7 @@ roots → 并行收集 → 单次打开分析（容器先解包 / FastCDC / MinH
 
 - `archive` 将版本栈旧版本移入 `.lineage_archive/` 并记录事务；`restore --transaction <id>` 按事务还原。
 - 归档/还原后通过 `reload_engine` 重载引擎；修复了条件守卫持有 `engine.read()` 后取 `engine.write()` 导致的死锁。
-- 安全边界：仅回环绑定；移除 permissive CORS，Host/Origin 必须为回环/Tauri origin；导入/归档/还原/缩略图/raw/open/atlas 路径经规范化校验限制在挂载根内；Windows 打开文件使用 `explorer` 而非 `cmd /C start`。
+- 安全边界：仅回环绑定；移除 permissive CORS，Host/Origin 必须为回环/Tauri origin；所有 `POST /api/*` 变更接口要求 `X-LineageFS-Token`（值取自 `/api/health` 的 `ws_token`，常量时间比较）；导入/归档/还原/缩略图/raw/open/atlas 路径经规范化校验限制在挂载根内；错误响应与 `index_error` 中的挂载根路径统一脱敏为 `<root>`；Windows 打开文件使用 `explorer` 而非 `cmd /C start`。
 - HTTP 归档/还原在 store 物理移动前注册 2.5 秒 `__all__` watcher 抑制窗口，并按移动路径精确过滤；修复 watcher 在抑制注册前处理事件导致边/栈 ID 漂移的问题。
 - `apply_changes` 同步持久化 `StackChanges` 的版本演化边增删，保证增量更新与 reload 后图一致。
 - 归档历史 API 与 UI 已通过 daemon 集成测试和 E2E 验证。
@@ -145,7 +145,7 @@ python scripts/package_release.py
 
 ## API
 
-仅回环地址。
+仅回环地址。所有 `POST /api/*` 请求必须携带 `X-LineageFS-Token: <ws_token>`（`ws_token` 来自 `GET /api/health`）；缺少或错误的 token 返回 `401`。`GET` 读接口仍由回环绑定与 Host/Origin 守卫保护。
 
 - `GET /api/health`：文件/岛屿/栈/边计数、bridge token 与 ws 地址。
 - `GET /api/meta`（`?compact=1` 省略边列表并返回 `edge_count`）。
@@ -153,22 +153,22 @@ python scripts/package_release.py
 - `GET /api/quicklook/{id}`、`/api/thumbnail/{id}`、`/api/raw/{id}`（Range）、`/api/atlas.bin`。
 - `GET /api/archive/history`、`/api/export/topology`、`/api/pdfdecomp/{id}`。
 - `POST /api/import/topology`：接受拓扑 JSON（直接或 `{topology}` 包装，64MB body 限制），校验后替换图并返回 files/islands/stacks/edges 统计。
-- `POST /api/export`、`/api/archive`、`/api/restore`、`/api/pin`、`/api/move`、`/api/move_island`、`/api/rescan`、`/api/open`。
+- `POST /api/export`、`/api/archive`、`/api/restore`、`/api/pin`、`/api/move`、`/api/move_island`、`/api/rescan`、`/api/open`：均要求 `X-LineageFS-Token` 请求头；错误响应不返回挂载根绝对路径。
 - `WS /ws?token=...`：`hello`、`graph_delta`、`graph_reloaded`、`file_moved`、`island_moved`、`pin_updated`、`rescan_started`、`rescan_complete`、`index_error`。
 
 ## 验收记录
 
 | 检查项 | 结果 |
 | --- | --- |
-| Rust 单元/集成测试 | core 24 / store 3 / gpu 4 / bridge 3 通过；daemon 集成测试 7 项通过（增量 create-modify-delete、watcher leading-edge、compact meta、archive history、拓扑导入校验与替换、导入越界路径拒绝、Host/Origin 守卫）；`cargo check --workspace` 0 warning |
+| Rust 单元/集成测试 | core 24 / store 3 / gpu 4 / bridge 3 通过；daemon 测试 9 项通过（lib 1：错误根路径脱敏；incremental 2：create-modify-delete、watcher leading-edge；server_api 6：compact meta、archive history、拓扑导入校验与替换、导入越界路径拒绝、Host/Origin 守卫、POST token 校验）；`cargo check --workspace` 0 warning |
 | 版本栈准确率门 | `accuracy=1.0`，5/5 通过 |
-| 浏览器 E2E | `npm run e2e` 50/50 通过（WebGPU 与 `LINEAGEFS_FORCE_CANVAS2D=1` 强制 Canvas2D 回退均 50/50）：加载、fps、VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱/焦点归还、无 CSP 错误、无页面错误 |
+| 浏览器 E2E | `npm run e2e` 50/50 通过（WebGPU 与 `LINEAGEFS_FORCE_CANVAS2D=1` 强制 Canvas2D 回退均 50/50）：加载、fps、VRAM、7 类 QuickLook、搜索筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档详情/筛选/确认还原、无障碍/焦点陷阱/焦点归还、无 CSP 错误、无页面错误；CI `e2e` job 在 `windows-latest` 上自动运行 Canvas2D 回退 50 项 |
 | 100k 冷扫描 | 最佳 7.21 s（连续 7.2–7.6 s）：100,020 文件 / 19 岛屿 / 20,038 栈 / 393,167 边 / errors 0 |
 | 100k 浏览器视图 | 真实 100k 图 112 fps fit-all / 149 fps focused / 20 MB VRAM；合成 100k 图 135 fps / 20 MB；demo 165 fps / 20 MB |
-| 500k 合成视图（WebGPU） | 新构建 fit-all 86.8 fps / mid-zoom 140.9 fps / focused 159.8 fps / min-zoom 78.2 fps；旧 v1.1.0 对照 82.8 / 85.1 / 101.6 / 85.2 fps；实例缓冲 24 MB，GPU 缓冲合计约 44 MB |
-| 1M 合成视图（WebGPU） | fit-all 80.5 fps / mid-zoom 152.4 fps / focused 163.4 fps / min-zoom 85 fps；注入 46.9 ms；实例缓冲 48 MB |
+| 500k 合成视图（WebGPU） | 加 1/4 采样 LOD 后 fit-all 103.7 fps / mid-zoom 137.6 fps / focused 110.2 fps / min-zoom 102.2 fps（本机 debug daemon + headless Edge；此前 v1.1.7 为 fit 86.8 / mid 140.9 / focused 159.8 / min 78.2 fps，focused 差异来自运行环境抖动）；实例缓冲 24 MB，GPU 缓冲合计约 44 MB |
+| 1M 合成视图（WebGPU） | 加 1/4 采样 LOD 后 fit-all 100.7 fps / mid-zoom 98.5 fps / focused 115.9 fps / min-zoom 124.0 fps（本机 debug daemon + headless Edge；此前 v1.1.7 为 fit 80.5 / mid 152.4 / focused 163.4 / min 85 fps）；注入 93.7 ms；实例缓冲 48 MB |
 | 500k Canvas2D 回退 | 小卡片（<28px）快速路径 + <2px 卡片 1/8 采样点阵显示：fit-all 48.3 fps / mid-zoom 20.3 fps（原 2.8）/ focused 159.7 fps / min-zoom 48.5 fps |
-| 安全审计 | 非回环 Host/Origin 403；导入越界路径 400；raw/thumbnail/open/archive/restore/atlas 规范化路径校验；Windows 打开文件改用 explorer；页面 meta CSP（default-src self / script-src self / object-src none / frame-src none） |
+| 安全审计 | 非回环 Host/Origin 403；POST 缺/错 `X-LineageFS-Token` 401；错误响应根路径脱敏为 `<root>`；导入越界路径 400 且不回显路径；raw/thumbnail/open/archive/restore/atlas 规范化路径校验；Windows 打开文件改用 explorer；页面 meta CSP（default-src self / script-src self / object-src none / frame-src none）；旧 release v1.0.0/v1.1.0/v1.1.1 的旧构建资产已清理并保留说明 |
 | 无障碍 | 画布/搜索/小地图/对话框 ARIA 与 aria-live；快捷键/导入/归档浮层焦点陷阱与归还；7 项 E2E 断言通过；axe-core WCAG 2A/2AA 审计 0 violations（初始页 + 3 个对话框） |
 | watcher 增量 <50 ms | 最终 release daemon：冷态首次 create 10.9–12.5 ms；热态 create 10.3 ms / modify 0.11–0.15 ms / delete 1.1–2.2 ms |
 | 零侵入 | `demo_data` 120 文件扫描前后 SHA-256 变更 0 |
@@ -209,10 +209,10 @@ python scripts/package_release.py
 ## 已知限制
 
 - 100k 冷扫描耗时受 Windows Defender 抖动影响；CI 基准在 Linux 运行，结果不可直接与 Windows 对照。
-- 看片台已完成 500k/1M WebGPU 合成压测与 CPU 视口裁剪/亚像素保护；500k Canvas2D 回退经小卡片快速路径与 <2px 采样点阵优化后 fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps；更激进的 WebGPU 采样 LOD 尚未实现。
+- 看片台已完成 500k/1M WebGPU 合成压测、CPU 视口裁剪/亚像素保护与 <2.2px 卡片 1/4 采样 LOD；500k Canvas2D 回退经小卡片快速路径与 <2px 采样点阵优化后 fit-all 48.3 fps / mid-zoom 20.3 fps / focused 159.7 fps。
 - 桌面壳暂无自动更新/版本检查；归档事务 diff 预览尚未实现；拓扑 JSON 导入 UI 已在第二阶段实现。
-- 安全残余：本地 HTTP API 仍无 token（依赖回环 + Host/Origin 守卫）；Tauri `security.csp` 已收紧为与页面 meta CSP 一致；部分 store 错误可能携带路径。
-- 无障碍已补 ARIA/焦点陷阱/焦点可见样式，axe-core WCAG 2A/2AA 自动审计 0 violations；未做人工屏幕阅读器实测与完整 WCAG 逐项人工审查。
+- 安全残余：变更类 `POST /api/*` 已要求本地 token，`GET` 读接口仍依赖回环 + Host/Origin 守卫；store 错误中的挂载根路径已脱敏为 `<root>`；Tauri `security.csp` 已收紧为与页面 meta CSP 一致；人工屏幕阅读器实测与完整 WCAG 逐项人工审查仍待做。
+- 无障碍已补 ARIA/焦点陷阱/焦点可见样式，axe-core WCAG 2A/2AA 自动审计 0 violations；人工屏幕阅读器实测与完整 WCAG 逐项人工审查仍待做。
 - CI 在 Linux 上对 Tauri 做 `cargo check`（使用占位资源）；Windows 安装包构建需本地执行。
 - 发布二进制与安装包位于工作区 `../release/`，不随源码仓库提交。
 

@@ -76,6 +76,7 @@ async fn post_json(app: axum::Router, uri: &str, body: serde_json::Value) -> (St
                 .method("POST")
                 .uri(uri)
                 .header("content-type", "application/json")
+                .header("x-lineagefs-token", "test-token")
                 .body(Body::from(body.to_string()))
                 .unwrap(),
         )
@@ -226,4 +227,52 @@ async fn guard_blocks_non_loopback_host_and_origin() {
         .await
         .unwrap();
     assert_eq!(good.status(), StatusCode::OK);
+}
+
+
+#[tokio::test]
+async fn post_requires_matching_api_token() {
+    let app = build_router(test_state());
+    let missing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/import/topology")
+                .header("content-type", "application/json")
+                .body(Body::from(sample_topology().to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+
+    let wrong = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/import/topology")
+                .header("content-type", "application/json")
+                .header("x-lineagefs-token", "wrong-token")
+                .body(Body::from(sample_topology().to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+
+    let valid = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/import/topology")
+                .header("content-type", "application/json")
+                .header("x-lineagefs-token", "test-token")
+                .body(Body::from(sample_topology().to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(valid.status(), StatusCode::OK);
 }

@@ -182,7 +182,8 @@ const seededArchive = await page.evaluate(async () => {
   if (h.transactions.some((t) => t.status === 'committed')) return { seeded: false };
   const stack = [...window.__lineagefs.stacks.values()].find((s) => s.member_file_ids.length >= 2);
   if (!stack) return { seeded: false };
-  const r = await fetch('/api/archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stack_id: stack.id }) });
+  const health = await (await fetch('/api/health')).json();
+  const r = await fetch('/api/archive', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-LineageFS-Token': health.ws_token }, body: JSON.stringify({ stack_id: stack.id }) });
   return { seeded: r.ok, stackId: stack.id, status: r.status };
 });
 if (seededArchive.seeded) await page.waitForTimeout(1600);

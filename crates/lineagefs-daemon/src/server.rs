@@ -105,7 +105,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     router
         .layer(CompressionLayer::new())
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
-        .layer(middleware::from_fn(guard_local_request))
+        .layer(middleware::from_fn_with_state(state.clone(), guard_local_request))
 }
 
 fn authority_is_loopback(authority: &str) -> bool {
@@ -135,7 +135,11 @@ fn origin_is_allowed(origin: &str) -> bool {
     authority_is_loopback(rest.split('/').next().unwrap_or(""))
 }
 
-async fn guard_local_request(req: Request, next: Next) -> Response {
+async fn guard_local_request(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
     let headers = req.headers();
     if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
         if !authority_is_loopback(host) {
@@ -147,7 +151,66 @@ async fn guard_local_request(req: Request, next: Next) -> Response {
             return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
         }
     }
+    if req.method() == axum::http::Method::POST && req.uri().path().starts_with("/api/") {
+        let supplied = req
+            .headers()
+            .get("x-lineagefs-token")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if !constant_time_eq(supplied.as_bytes(), state.ws_token.as_bytes()) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "missing or invalid x-lineagefs-token"})),
+            )
+                .into_response();
+        }
+    }
     next.run(req).await
+}
+
+fn replace_case_insensitive(haystack: &str, needle: &str) -> String {
+    if needle.is_empty() {
+        return haystack.to_string();
+    }
+    let lower = haystack.to_ascii_lowercase();
+    let needle_lower = needle.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut last = 0;
+    while let Some(pos) = lower[last..].find(&needle_lower) {
+        let start = last + pos;
+        out.push_str(&haystack[last..start]);
+        out.push_str("<root>");
+        last = start + needle.len();
+    }
+    out.push_str(&haystack[last..]);
+    out
+}
+
+fn redact_roots(roots: &[PathBuf], message: &str) -> String {
+    let mut out = message.to_string();
+    for root in roots {
+        let raw = root.to_string_lossy().to_string();
+        let mut variants = vec![raw.clone()];
+        if let Ok(canon) = std::fs::canonicalize(root) {
+            variants.push(canon.to_string_lossy().to_string());
+        }
+        for variant in variants {
+            let trimmed = variant.trim_end_matches(['\\', '/']).to_string();
+            if trimmed.len() < 3 {
+                continue;
+            }
+            let slash = trimmed.replace('\\', "/");
+            let backslash = trimmed.replace('/', "\\");
+            for needle in [trimmed, slash, backslash] {
+                out = replace_case_insensitive(&out, &needle);
+            }
+        }
+    }
+    out
+}
+
+fn redact_error(state: &AppState, err: &impl std::fmt::Display) -> String {
+    redact_roots(&state.roots, &err.to_string())
 }
 
 pub async fn serve(
@@ -465,14 +528,14 @@ async fn raw_file(
     let len = if total == 0 { 0 } else { end.saturating_sub(start) + 1 };
     let mut f = match tokio::fs::File::open(&path).await {
         Ok(f) => f,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response(),
     };
     if let Err(e) = f.seek(std::io::SeekFrom::Start(start)).await {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response();
     }
     let mut buf = vec![0u8; len as usize];
     if let Err(e) = f.read_exact(&mut buf).await {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response();
     }
     let mut builder = Response::builder()
         .status(status)
@@ -556,7 +619,7 @@ async fn atlas_bin(State(state): State<Arc<AppState>>) -> Response {
                 .body(Body::from(bytes))
                 .unwrap()
         }
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response(),
     }
 }
 
@@ -567,7 +630,7 @@ async fn export_topology_get(
     let island_id = q.get("island_id").and_then(|s| s.parse::<u64>().ok());
     match state.store.export_topology(island_id) {
         Ok(topo) => Json(topo).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response(),
     }
 }
 
@@ -588,16 +651,16 @@ async fn export_topology_post(
                 let path = PathBuf::from(out);
                 let json = match serde_json::to_string_pretty(&topo) {
                     Ok(j) => j,
-                    Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+                    Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response(),
                 };
                 if let Err(e) = std::fs::write(&path, json) {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+                    return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response();
                 }
                 written = Some(path.to_string_lossy().to_string());
             }
             Json(json!({"topology": topo, "written_to": written})).into_response()
         }
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response(),
     }
 }
 
@@ -616,15 +679,15 @@ async fn import_topology(
         ImportTopologyRequest::Direct(topo) => topo,
         ImportTopologyRequest::Wrapped { topology } => topology,
     };
-    if let Some(bad) = topo
+    if topo
         .nodes
         .iter()
         .map(|n| n.absolute_path.as_str())
-        .find(|path| !path_under_roots(&state.roots, Path::new(path)))
+        .any(|path| !path_under_roots(&state.roots, Path::new(path)))
     {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({"error": format!("topology path outside mounted roots: {bad}")})),
+            Json(json!({"error": "topology path outside mounted roots"})),
         )
             .into_response();
     }
@@ -638,7 +701,7 @@ async fn import_topology(
                 .send(json!({"type":"graph_reloaded","reason":"import_topology","imported": summary}).to_string());
             Json(json!({"ok": true, "imported": summary})).into_response()
         }
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
     }
 }
 
@@ -650,7 +713,7 @@ struct StackRequest {
 async fn archive_history(State(state): State<Arc<AppState>>) -> Response {
     match state.store.list_archive_transactions() {
         Ok(transactions) => Json(json!({"transactions": transactions})).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
     }
 }
 
@@ -667,7 +730,7 @@ async fn archive_stack(State(state): State<Arc<AppState>>, Json(req): Json<Stack
             }
         }
         Ok(None) => return (StatusCode::BAD_REQUEST, "stack not found").into_response(),
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response(),
     }
     suppress_all_watch(&state, 2500);
     match state.store.archive_old_versions(req.stack_id) {
@@ -677,7 +740,7 @@ async fn archive_stack(State(state): State<Arc<AppState>>, Json(req): Json<Stack
             let _ = state.events.send(json!({"type":"graph_reloaded","reason":"archive","transaction":tx}).to_string());
             Json(json!({"transaction": tx})).into_response()
         }
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
     }
 }
 
@@ -700,7 +763,7 @@ async fn restore_archive(State(state): State<Arc<AppState>>, Json(req): Json<Res
                 }
             }
         }
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response(),
     }
     suppress_all_watch(&state, 2500);
     match state.store.restore_archive(req.transaction_id) {
@@ -710,7 +773,7 @@ async fn restore_archive(State(state): State<Arc<AppState>>, Json(req): Json<Res
             let _ = state.events.send(json!({"type":"graph_reloaded","reason":"restore","transaction":tx}).to_string());
             Json(json!({"transaction": tx})).into_response()
         }
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
     }
 }
 
@@ -749,7 +812,7 @@ struct PinRequest {
 async fn pin(State(state): State<Arc<AppState>>, Json(req): Json<PinRequest>) -> Response {
     if let Some(fid) = req.file_id {
         if let Err(e) = state.store.set_file_pinned(fid, req.pinned) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+            return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response();
         }
         if let Some(f) = state.engine.write().files.get_mut(&fid) {
             f.is_pinned = req.pinned;
@@ -759,7 +822,7 @@ async fn pin(State(state): State<Arc<AppState>>, Json(req): Json<PinRequest>) ->
     }
     if let Some(iid) = req.island_id {
         if let Err(e) = state.store.set_island_pinned(iid, req.pinned) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+            return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response();
         }
         if let Some(i) = state.engine.write().islands.get_mut(&iid) {
             i.is_pinned = req.pinned;
@@ -779,7 +842,7 @@ struct MoveRequest {
 
 async fn move_file(State(state): State<Arc<AppState>>, Json(req): Json<MoveRequest>) -> Response {
     if let Err(e) = state.store.update_file_position(req.file_id, req.x, req.y, true) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response();
     }
     if let Some(f) = state.engine.write().files.get_mut(&req.file_id) {
         f.pos_x = req.x;
@@ -799,7 +862,7 @@ struct MoveIslandRequest {
 
 async fn move_island(State(state): State<Arc<AppState>>, Json(req): Json<MoveIslandRequest>) -> Response {
     if let Err(e) = state.store.update_island_position(req.island_id, req.x, req.y, true) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        return (StatusCode::INTERNAL_SERVER_ERROR, redact_error(&state, &e)).into_response();
     }
     if let Some(i) = state.engine.write().islands.get_mut(&req.island_id) {
         i.centroid_x = req.x;
@@ -974,24 +1037,24 @@ pub fn spawn_indexer(
                 crossbeam_channel::select! {
                     recv(watch_rx) -> msg => {
                         match msg {
-                            Ok(WatchBatch::Paths(paths)) => process_paths(&engine, &store, &paths, &events, &bridge_events, &watch_suppress),
+                            Ok(WatchBatch::Paths(paths)) => process_paths(&engine, &store, &roots, &paths, &events, &bridge_events, &watch_suppress),
                             Ok(WatchBatch::Rescan) => process_rescan(&engine, &store, &roots, &events),
                             Err(_) => {}
                         }
                     }
                     recv(cmd_rx) -> cmd => {
                         match cmd {
-                            Ok(IndexCommand::Paths(paths)) => process_paths(&engine, &store, &paths, &events, &bridge_events, &watch_suppress),
+                            Ok(IndexCommand::Paths(paths)) => process_paths(&engine, &store, &roots, &paths, &events, &bridge_events, &watch_suppress),
                             Ok(IndexCommand::Rescan) => process_rescan(&engine, &store, &roots, &events),
-                            Ok(IndexCommand::Reload) => process_reload(&engine, &store, &events),
+                            Ok(IndexCommand::Reload) => process_reload(&engine, &store, &roots, &events),
                             Ok(IndexCommand::BridgeEvent(ev)) => match ev {
                                 BridgeEvent::FilesChanged { paths } => {
                                     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-                                    process_paths(&engine, &store, &paths, &events, &bridge_events, &watch_suppress);
+                                    process_paths(&engine, &store, &roots, &paths, &events, &bridge_events, &watch_suppress);
                                 }
                                 BridgeEvent::ArchiveOrRestore => {
                                     watch_suppress.lock().insert("__all__".to_string(), now_ms() + 1200);
-                                    process_reload(&engine, &store, &events);
+                                    process_reload(&engine, &store, &roots, &events);
                                 }
                             },
                             Ok(IndexCommand::Shutdown) => break,
@@ -1007,6 +1070,7 @@ pub fn spawn_indexer(
 fn process_paths(
     engine: &Arc<RwLock<GraphEngine>>,
     store: &Arc<Store>,
+    roots: &[PathBuf],
     paths: &[PathBuf],
     events: &broadcast::Sender<String>,
     bridge_events: &Option<broadcast::Sender<BridgeEvent>>,
@@ -1069,7 +1133,7 @@ fn process_paths(
             }
         }
         Err(e) => {
-            let _ = events.send(json!({"type":"index_error","message":e.to_string()}).to_string());
+            let _ = events.send(json!({"type":"index_error","message":redact_roots(roots, &e.to_string())}).to_string());
         }
     }
 }
@@ -1111,14 +1175,19 @@ fn process_rescan(
                 );
             }
             Err(e) => {
-                let _ = events.send(json!({"type":"index_error","message":e.to_string()}).to_string());
+                let _ = events.send(json!({"type":"index_error","message":redact_roots(roots, &e.to_string())}).to_string());
             }
         }
     }
     let _ = events.send(json!({"type":"rescan_complete","paths":paths.len(),"now_ms":now_ms()}).to_string());
 }
 
-fn process_reload(engine: &Arc<RwLock<GraphEngine>>, store: &Arc<Store>, events: &broadcast::Sender<String>) {
+fn process_reload(
+    engine: &Arc<RwLock<GraphEngine>>,
+    store: &Arc<Store>,
+    roots: &[PathBuf],
+    events: &broadcast::Sender<String>,
+) {
     let cfg = engine.read().cfg;
     match GraphEngine::load_from_store(store, cfg) {
         Ok(new_engine) => {
@@ -1128,11 +1197,26 @@ fn process_reload(engine: &Arc<RwLock<GraphEngine>>, store: &Arc<Store>, events:
             let _ = events.send(json!({"type":"graph_reloaded","files":files,"islands":islands,"now_ms":now_ms()}).to_string());
         }
         Err(e) => {
-            let _ = events.send(json!({"type":"index_error","message":e.to_string()}).to_string());
+            let _ = events.send(json!({"type":"index_error","message":redact_roots(roots, &e.to_string())}).to_string());
         }
     }
 }
 
 pub fn make_ws_token() -> String {
     random_token(24)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redact_roots_hides_mounted_root_variants() {
+        let roots = vec![PathBuf::from("C:/demo")];
+        let msg = r"failed to move C:\demo\note.md into c:/demo/.lineage_archive/x";
+        let redacted = redact_roots(&roots, msg);
+        assert!(!redacted.to_ascii_lowercase().contains("c:/demo"));
+        assert!(redacted.contains("<root>"));
+    }
 }

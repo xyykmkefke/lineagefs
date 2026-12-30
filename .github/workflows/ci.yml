@@ -21,7 +21,7 @@ jobs:
       - name: Core and store tests
         run: cargo test -p lineagefs-core -p lineagefs-store --lib
       - name: Daemon incremental, watcher and API tests
-        run: cargo test -p lineagefs-daemon --tests
+        run: cargo test -p lineagefs-daemon --lib --tests
       - name: Bridge integration tests
         run: cargo test -p lineagefs-bridge --test bridge_ws
       - name: GPU headless tests
@@ -66,3 +66,70 @@ jobs:
       - name: Check Tauri shell
         working-directory: packages/shell-desktop/src-tauri
         run: cargo check
+
+  macos:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check workspace
+        run: cargo check --workspace
+      - name: Core and store tests
+        run: cargo test -p lineagefs-core -p lineagefs-store --lib
+
+  e2e:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/lighttable-web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build web UI
+        working-directory: packages/lighttable-web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build daemon and demo corpus
+        run: |
+          cargo build -p lineagefs-daemon
+          cargo run -q -p bench-corpus -- demo --out demo_data
+
+      - name: Scan demo DB and start daemon
+        run: |
+          ./target/debug/lineagefs-daemon.exe scan --root demo_data --db demo.db --json
+          $proc = Start-Process -FilePath "target/debug/lineagefs-daemon.exe" -ArgumentList @("serve","--root","demo_data","--db","demo.db","--bind","127.0.0.1:47820","--web-dist","packages/lighttable-web/dist","--no-watch","--no-diff") -PassThru -WindowStyle Hidden
+          $proc.Id | Out-File -FilePath daemon.pid -Encoding ascii
+          $healthy = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            try {
+              $h = Invoke-RestMethod -Uri "http://127.0.0.1:47820/api/health" -TimeoutSec 2
+              if ($h.status -eq "ok") { $healthy = $true; break }
+            } catch {}
+            Start-Sleep -Milliseconds 500
+          }
+          if (-not $healthy) { throw "daemon failed to become healthy" }
+          $h | ConvertTo-Json -Depth 3
+
+      - name: Run E2E suite (Canvas2D fallback)
+        working-directory: packages/lighttable-web
+        env:
+          LINEAGEFS_FORCE_CANVAS2D: "1"
+        run: npm run e2e
+
+      - name: Stop daemon
+        if: always()
+        run: |
+          if (Test-Path daemon.pid) {
+            $daemonPid = Get-Content daemon.pid
+            Stop-Process -Id $daemonPid -Force -ErrorAction SilentlyContinue
+          }

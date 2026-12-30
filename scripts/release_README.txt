@@ -1,19 +1,19 @@
-LineageFS v1.1.7 release bundle
+LineageFS v1.1.8 release bundle
 ================================
 
 Contents
 --------
 - lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore; includes topology import API and watcher suppression)
-- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.7 UI)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.8 UI)
 - demo_data/                120-file, 4-island demo corpus
-- demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 430 edges; daemon can rescan)
+- demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 436 edges; daemon can rescan)
 - lineagefs-desktop.exe     Tauri v2 desktop shell (release build)
 - LineageFS_0.1.0_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
 - LineageFS_0.1.0_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
 - LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
 - SHA256SUMS.txt            SHA-256 checksums
 - LICENSE                   MIT license
-- CHANGELOG.md              v1.1.7 changelog
+- CHANGELOG.md              v1.1.8 changelog
 - docs/                     Chinese reports (including second-phase plan and acceptance report)
 
 Quick start
@@ -26,8 +26,15 @@ Quick start
    lineagefs-desktop.exe
    The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
 
-v1.1.7 highlights
+v1.1.8 highlights
 -----------------
+- Security: all POST /api/* mutations require X-LineageFS-Token (value from GET /api/health ws_token); missing/wrong token returns 401. Error responses and index_error events redact mounted root paths to <root>; import path-outside-roots no longer echoes the path.
+- CI: new windows-latest e2e job runs the 50-check Canvas2D fallback suite against a freshly built daemon and demo corpus; new macos-15-intel job runs cargo check --workspace + core/store tests.
+- Performance: WebGPU tiny-card sampling LOD (1/4 sampling for cards <2.2px) lifts 500k/1M fit-all and min-zoom; 500k fit 103.7 / min 102.2 fps, 1M fit 100.7 / min 124.0 fps (local debug daemon + headless Edge).
+- Release hygiene: old v1.0.0/v1.1.0/v1.1.1 assets with local build paths removed; release notes point to CI-built assets from v1.1.2 onward.
+
+v1.1.7 highlights (retained)
+----------------------------
 - Archive: full moves detail, 6-item summary, extension distribution, copy path/summary, restore confirmation bar, status filters (all/restorable/restored).
 - Search: 7 kind filter chips, result count/highlight, Up/Down/Enter/Esc keyboard navigation, "/" focus.
 - Shortcut help overlay: press "?" or use the sidebar button; 10 shortcuts; Esc closes.
@@ -52,5 +59,6 @@ Notes
 - MSI installer verified: silent per-user install (ALLUSERS=2 MSIINSTALLPERUSER=1 for non-admin shells), installed app starts its bundled daemon and loads the light table (screenshots/19-msi-installed-window.png).
 - /api/meta?compact=1 omits the edge list and returns edge_count (35.7MB vs 114.6MB for the real 100k graph).
 - --no-diff (with --no-watch) serves an existing DB snapshot without diffing roots on startup.
-- Deferred in v1.1.3: aggressive sampling LOD, Canvas2D mid-zoom optimization, full WCAG/screen-reader audit, local API token auth, Tauri config CSP tightening (page meta CSP active).
-- GitHub Actions was blocked by account billing during this release; assets were built locally and uploaded via GitHub API.
+- API auth: POST mutations require X-LineageFS-Token; GET reads remain protected by loopback bind + Host/Origin guard.
+- Release assets from v1.1.2 onward are built and published by GitHub Actions; v1.0.0/v1.1.0/v1.1.1 old assets were removed (release history retained with note).
+- Still manual/deferred: human screen-reader walkthrough and full manual WCAG review.

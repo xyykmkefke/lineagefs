@@ -2,6 +2,27 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.8 — 2026-12-30
+
+### Added
+
+- CI 新增 `e2e` job（`windows-latest`）：构建 debug daemon 与 demo 数据，扫描并启动 daemon，在 `LINEAGEFS_FORCE_CANVAS2D=1` 下自动运行 50 项 E2E。
+- CI 新增 `macos` job（`macos-15-intel`）：`cargo check --workspace` + core/store 测试。
+- 所有 `POST /api/*` 变更接口要求 `X-LineageFS-Token`（值来自 `/api/health` 的 `ws_token`，常量时间比较）；Web 客户端自动携带，E2E 直连 POST 同步适配。
+- `redact_roots` 错误脱敏：handler 错误响应、`index_error` 事件与导入越界提示不再泄露挂载根绝对路径，统一替换为 `<root>`。
+- WebGPU 小卡片采样 LOD：屏幕尺寸 <2.2px 的卡片按 1/4 采样绘制，500k/1M fit-all 与 min-zoom 提升。
+
+### Changed
+
+- 清理 GitHub Release `v1.0.0` / `v1.1.0` / `v1.1.1` 的旧构建资产（含本地构建路径，非密钥），保留 release 历史并在正文标注改用最新 CI 产物。
+- 本地 `release/` 同步至最新 CI 干净产物并重新扫描本地 `demo.db`；更新 README、release README 与验收报告。
+
+### Tests
+
+- `cargo test -p lineagefs-daemon --lib --tests`：lib 1（`redact_roots`）+ incremental 2 + server_api 6（新增 `post_requires_matching_api_token`）全部通过。
+- E2E WebGPU 50/50、Canvas2D 回退 50/50 通过；`npm run a11y` TOTAL_VIOLATIONS=0。
+- 500k WebGPU：fit 103.7 / mid 137.6 / focused 110.2 / min-zoom 102.2 fps；1M：fit 100.7 / mid 98.5 / focused 115.9 / min-zoom 124.0 fps（本机 debug daemon + headless Edge）。
+
 ## v1.1.7 — 2026-12-30
 
 ### Added

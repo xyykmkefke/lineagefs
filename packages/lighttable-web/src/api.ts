@@ -8,10 +8,14 @@ import type {
   StackDetail,
 } from './types';
 
+let apiToken = '';
+
 export async function getHealth(): Promise<Health> {
   const r = await fetch('/api/health');
   if (!r.ok) throw new Error(`health ${r.status}`);
-  return r.json();
+  const health = (await r.json()) as Health;
+  apiToken = health.ws_token || '';
+  return health;
 }
 
 export async function getMeta(): Promise<MetaResponse> {
@@ -131,7 +135,7 @@ export async function getQuickLook(id: number): Promise<QuickLookData> {
 export async function postJson<T = unknown>(url: string, body: unknown): Promise<T> {
   const r = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-LineageFS-Token': apiToken },
     body: JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));

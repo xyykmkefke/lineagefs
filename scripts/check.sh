@@ -16,7 +16,7 @@ step "Rust tests (core/store)"
 cargo test -p lineagefs-core -p lineagefs-store --lib
 
 step "Rust tests (daemon)"
-cargo test -p lineagefs-daemon --tests
+cargo test -p lineagefs-daemon --lib --tests
 
 step "Rust tests (gpu)"
 cargo test -p lineagefs-gpu --lib
