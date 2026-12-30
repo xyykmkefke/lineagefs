@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Path as AxPath, Query, State};
+use axum::extract::{DefaultBodyLimit, Path as AxPath, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -29,7 +30,6 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::broadcast;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::engine::{diff_scan_paths, GraphEngine};
@@ -104,8 +104,50 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     };
     router
         .layer(CompressionLayer::new())
-        .layer(CorsLayer::permissive())
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(middleware::from_fn(guard_local_request))
+}
+
+fn authority_is_loopback(authority: &str) -> bool {
+    let authority = authority.trim();
+    let host = if authority.starts_with('[') {
+        authority
+            .find(']')
+            .map(|idx| &authority[..=idx])
+            .unwrap_or(authority)
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1")
+}
+
+fn origin_is_allowed(origin: &str) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    if lower == "tauri://localhost" || lower == "http://tauri.localhost" || lower == "https://tauri.localhost" {
+        return true;
+    }
+    let Some((scheme, rest)) = lower.split_once("://") else {
+        return false;
+    };
+    if scheme != "http" && scheme != "https" {
+        return false;
+    }
+    authority_is_loopback(rest.split('/').next().unwrap_or(""))
+}
+
+async fn guard_local_request(req: Request, next: Next) -> Response {
+    let headers = req.headers();
+    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        if !authority_is_loopback(host) {
+            return (StatusCode::FORBIDDEN, "forbidden host").into_response();
+        }
+    }
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        if !origin_is_allowed(origin) {
+            return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
+        }
+    }
+    next.run(req).await
 }
 
 pub async fn serve(
@@ -359,6 +401,9 @@ async fn thumbnail(
         (file, feat)
     };
     let path = PathBuf::from(&file.absolute_path);
+    if !canonical_under_roots(&state.roots, &path) {
+        return (StatusCode::FORBIDDEN, "outside mounted roots").into_response();
+    }
     let rgba = if size <= 64 {
         generate_tile(&file, &path, feat.as_ref())
     } else {
@@ -399,12 +444,12 @@ async fn raw_file(
         }
     };
     let path = PathBuf::from(&file.absolute_path);
-    if !path_under_roots(&state.roots, &path) {
+    if !canonical_under_roots(&state.roots, &path) {
         return (StatusCode::FORBIDDEN, "outside mounted roots").into_response();
     }
     let meta = match tokio::fs::metadata(&path).await {
         Ok(m) => m,
-        Err(e) => return (StatusCode::NOT_FOUND, e.to_string()).into_response(),
+        Err(_) => return (StatusCode::NOT_FOUND, "file not found").into_response(),
     };
     let total = meta.len();
     let mime = mime_for_extension(&file.extension);
@@ -477,7 +522,13 @@ async fn atlas_bin(State(state): State<Arc<AppState>>) -> Response {
         let mut files: Vec<FileNode> = engine
             .files
             .values()
-            .filter(|f| f.id >= 1 && f.id <= crate::engine::ATLAS_TILE_LIMIT as u64)
+            .filter(|f| {
+                f.id >= 1
+                    && f.id <= crate::engine::ATLAS_TILE_LIMIT as u64
+                    && path_under_roots(&state.roots, Path::new(&f.absolute_path))
+                    && (!Path::new(&f.absolute_path).exists()
+                        || canonical_under_roots(&state.roots, Path::new(&f.absolute_path)))
+            })
             .cloned()
             .collect();
         files.sort_by_key(|f| f.id);
@@ -565,6 +616,18 @@ async fn import_topology(
         ImportTopologyRequest::Direct(topo) => topo,
         ImportTopologyRequest::Wrapped { topology } => topology,
     };
+    if let Some(bad) = topo
+        .nodes
+        .iter()
+        .map(|n| n.absolute_path.as_str())
+        .find(|path| !path_under_roots(&state.roots, Path::new(path)))
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("topology path outside mounted roots: {bad}")})),
+        )
+            .into_response();
+    }
     match state.store.import_topology(&topo) {
         Ok(summary) => {
             reload_engine(&state);
@@ -592,6 +655,20 @@ async fn archive_history(State(state): State<Arc<AppState>>) -> Response {
 }
 
 async fn archive_stack(State(state): State<Arc<AppState>>, Json(req): Json<StackRequest>) -> Response {
+    match state.store.get_stack(req.stack_id) {
+        Ok(Some(stack)) => {
+            for fid in stack.member_file_ids.iter().filter(|id| **id != stack.head_file_id) {
+                let Ok(Some(file)) = state.store.get_file(*fid) else {
+                    return (StatusCode::BAD_REQUEST, "stack member not found").into_response();
+                };
+                if !canonical_under_roots(&state.roots, Path::new(&file.absolute_path)) {
+                    return (StatusCode::FORBIDDEN, "stack path outside mounted roots").into_response();
+                }
+            }
+        }
+        Ok(None) => return (StatusCode::BAD_REQUEST, "stack not found").into_response(),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
     suppress_all_watch(&state, 2500);
     match state.store.archive_old_versions(req.stack_id) {
         Ok(tx) => {
@@ -610,6 +687,21 @@ struct RestoreRequest {
 }
 
 async fn restore_archive(State(state): State<Arc<AppState>>, Json(req): Json<RestoreRequest>) -> Response {
+    match state.store.list_archive_transactions() {
+        Ok(list) => {
+            if let Some(tx) = list.into_iter().find(|t| t.id == req.transaction_id) {
+                for m in &tx.moves {
+                    if !path_under_roots(&state.roots, Path::new(&m.original_path)) {
+                        return (StatusCode::FORBIDDEN, "restore target outside mounted roots").into_response();
+                    }
+                    if !canonical_under_roots(&state.roots, Path::new(&m.archived_path)) {
+                        return (StatusCode::FORBIDDEN, "archive source outside mounted roots").into_response();
+                    }
+                }
+            }
+        }
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
     suppress_all_watch(&state, 2500);
     match state.store.restore_archive(req.transaction_id) {
         Ok(tx) => {
@@ -737,21 +829,19 @@ async fn open_file(State(state): State<Arc<AppState>>, Json(req): Json<OpenReque
         }
     };
     let path = PathBuf::from(&file.absolute_path);
-    if !path_under_roots(&state.roots, &path) {
+    if !canonical_under_roots(&state.roots, &path) {
         return (StatusCode::FORBIDDEN, "outside mounted roots").into_response();
     }
     match open_with_default_app(&path) {
-        Ok(()) => Json(json!({"opened":true,"path":file.absolute_path})).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Ok(()) => Json(json!({"opened":true})).into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "failed to open file").into_response(),
     }
 }
 
 fn open_with_default_app(path: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path.to_string_lossy()])
-            .spawn()?;
+        std::process::Command::new("explorer").arg(path).spawn()?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -849,6 +939,20 @@ fn path_under_roots(roots: &[PathBuf], path: &Path) -> bool {
     roots.iter().any(|root| {
         let rk = normalize_path_key(&root.to_string_lossy());
         key == rk || key.starts_with(&format!("{rk}/"))
+    })
+}
+
+fn canonical_under_roots(roots: &[PathBuf], path: &Path) -> bool {
+    if !path_under_roots(roots, path) {
+        return false;
+    }
+    let Ok(canon) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|canon_root| canon.starts_with(&canon_root))
+            .unwrap_or(false)
     })
 }
 

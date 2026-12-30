@@ -19,7 +19,7 @@ fn test_state() -> Arc<AppState> {
     Arc::new(AppState {
         store,
         engine,
-        roots: Vec::new(),
+        roots: vec![std::path::PathBuf::from("C:/demo")],
         ws_token: "test-token".to_string(),
         bridge: Arc::new(RwLock::new(None)),
         events,
@@ -169,4 +169,61 @@ async fn import_topology_replaces_graph_and_validates() {
     dangling["edges"][0]["target_file_id"] = serde_json::json!(999);
     let (status, _) = post_json(app, "/api/import/topology", dangling).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn import_topology_rejects_paths_outside_roots() {
+    let state = test_state();
+    let app = build_router(state);
+    let mut outside = sample_topology();
+    outside["nodes"][0]["absolute_path"] = serde_json::json!("C:/Windows/System32/evil.md");
+    let (status, json) = post_json(app.clone(), "/api/import/topology", outside).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(json["error"].as_str().unwrap_or("").contains("outside mounted roots"));
+    let (status, meta) = get_json(app, "/api/meta?compact=1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(meta["files"].as_array().map(|a| a.len()), Some(0));
+}
+
+#[tokio::test]
+async fn guard_blocks_non_loopback_host_and_origin() {
+    let app = build_router(test_state());
+    let bad_host = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/health")
+                .header("host", "evil.example")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_host.status(), StatusCode::FORBIDDEN);
+
+    let bad_origin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/health")
+                .header("origin", "https://evil.example")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
+
+    let good = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/health")
+                .header("host", "127.0.0.1:47820")
+                .header("origin", "http://127.0.0.1:47820")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(good.status(), StatusCode::OK);
 }
