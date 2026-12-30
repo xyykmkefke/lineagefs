@@ -470,3 +470,23 @@ kbd { font-family: var(--mono); font-size: 9px; padding: 1px 4px; border-radius:
 .import-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .import-actions .btn { min-height: 32px; }
 @media (max-width: 640px) { .import-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+
+/* Keyboard focus visibility (accessibility) */
+.btn:focus-visible,
+button:focus-visible,
+.search-item:focus-visible,
+.card-label:focus-visible,
+.archive-close:focus-visible,
+.archive-filter:focus-visible,
+.search-filter:focus-visible,
+.ctx-item:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid rgba(251, 191, 36, 0.95);
+  outline-offset: 2px;
+}
+#search-input:focus-visible {
+  outline: none;
+  border-color: rgba(245, 158, 11, 0.7);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+}

@@ -253,6 +253,79 @@ await page.keyboard.press('Escape');
 await page.waitForTimeout(120);
 assert('archive-escape-close', await page.evaluate(() => document.querySelector('#archive-history')?.classList.contains('hidden')));
 
+const a11y = await page.evaluate(() => ({
+  canvas: document.querySelector('#gpu-canvas')?.getAttribute('aria-label') || '',
+  search: document.querySelector('#search-input')?.getAttribute('aria-label') || '',
+  importLabel: document.querySelector('#import-dialog')?.getAttribute('aria-labelledby') || '',
+  importTitle: !!document.querySelector('#import-title'),
+  helpLabel: document.querySelector('#shortcut-help')?.getAttribute('aria-labelledby') || '',
+  helpTitle: !!document.querySelector('#shortcut-title'),
+  toasts: document.querySelector('#toasts')?.getAttribute('aria-live') || '',
+  minimap: document.querySelector('#minimap')?.getAttribute('aria-label') || '',
+  quicklookRole: document.querySelector('#quicklook')?.getAttribute('role') || '',
+}));
+assert('a11y-landmarks', a11y.canvas.length > 0 && a11y.search.length > 0 && a11y.importLabel === 'import-title' && a11y.importTitle && a11y.helpLabel === 'shortcut-title' && a11y.helpTitle && a11y.toasts === 'polite' && a11y.minimap.length > 0 && a11y.quicklookRole === 'dialog', JSON.stringify(a11y));
+
+await page.focus('#btn-help');
+await page.click('#btn-help');
+await page.waitForTimeout(120);
+const helpFocus = await page.evaluate(() => {
+  const host = document.querySelector('#shortcut-help');
+  const inside = (el) => !!el && !!host && host.contains(el);
+  const initial = inside(document.activeElement);
+  let trapped = true;
+  for (let i = 0; i < 14; i++) {
+    const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(ev);
+    if (!inside(document.activeElement)) trapped = false;
+  }
+  return { initial, trapped };
+});
+assert('a11y-help-focus-trap', helpFocus.initial && helpFocus.trapped, JSON.stringify(helpFocus));
+await page.keyboard.press('Escape');
+await page.waitForTimeout(120);
+assert('a11y-help-focus-restore', await page.evaluate(() => document.activeElement?.id === 'btn-help'));
+
+await page.focus('#btn-import');
+await page.click('#btn-import');
+await page.waitForTimeout(150);
+const importFocus = await page.evaluate(() => {
+  const host = document.querySelector('#import-dialog');
+  const inside = (el) => !!el && !!host && host.contains(el);
+  const initial = inside(document.activeElement);
+  let trapped = true;
+  for (let i = 0; i < 12; i++) {
+    const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(ev);
+    if (!inside(document.activeElement)) trapped = false;
+  }
+  return { initial, trapped };
+});
+assert('a11y-import-focus-trap', importFocus.initial && importFocus.trapped, JSON.stringify(importFocus));
+await page.keyboard.press('Escape');
+await page.waitForTimeout(120);
+assert('a11y-import-focus-restore', await page.evaluate(() => document.activeElement?.id === 'btn-import'));
+
+await page.focus('#btn-archive-history');
+await page.click('#btn-archive-history');
+await page.waitForTimeout(250);
+const archiveFocus = await page.evaluate(() => {
+  const host = document.querySelector('#archive-history');
+  const inside = (el) => !!el && !!host && host.contains(el);
+  const initial = inside(document.activeElement);
+  let trapped = true;
+  for (let i = 0; i < 12; i++) {
+    const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(ev);
+    if (!inside(document.activeElement)) trapped = false;
+  }
+  return { initial, trapped };
+});
+assert('a11y-archive-focus-trap', archiveFocus.initial && archiveFocus.trapped, JSON.stringify(archiveFocus));
+await page.keyboard.press('Escape');
+await page.waitForTimeout(120);
+assert('a11y-archive-focus-restore', await page.evaluate(() => document.activeElement?.id === 'btn-archive-history'));
+
 assert('no-page-errors', pageErrors.length === 0, pageErrors.slice(0, 2).join('; '));
 await browser.close();
 const failed = results.filter((r) => !r.ok);

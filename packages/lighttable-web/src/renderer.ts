@@ -182,6 +182,13 @@ export class WebGPURenderer implements Renderer {
   private instanceBuffer: GPUBuffer | null = null;
   private instanceCapacity = 0;
   private instanceCount = 0;
+  private cpuInstances: Float32Array | null = null;
+  private cullBuffer: GPUBuffer | null = null;
+  private cullCapacity = 0;
+  private cullScratch = new Float32Array(0);
+  private visibleCount = 0;
+  private culledDraw = false;
+  private cullKey = '';
   private overlayBuffer: GPUBuffer | null = null;
   private overlayCapacity = 0;
   private overlayCount = 0;
@@ -349,8 +356,81 @@ export class WebGPURenderer implements Renderer {
       });
     }
     this.instanceCount = count;
+    this.cpuInstances = data;
+    this.cullKey = '';
+    this.culledDraw = false;
+    this.visibleCount = 0;
     if (count > 0 && this.instanceBuffer) {
       this.device.queue.writeBuffer(this.instanceBuffer, 0, data.buffer, data.byteOffset, count * 48);
+    }
+  }
+
+  private updateCulling(camera: Camera) {
+    if (!this.cpuInstances || this.instanceCount === 0) {
+      this.culledDraw = false;
+      this.visibleCount = 0;
+      return;
+    }
+    const zoom = Math.max(camera.zoom, 0.0001);
+    const key = `${camera.x.toFixed(1)}|${camera.y.toFixed(1)}|${camera.zoom.toFixed(4)}|${this.width}x${this.height}|${this.instanceCount}`;
+    if (key === this.cullKey) return;
+    this.cullKey = key;
+    const margin = 64 / zoom;
+    const halfW = this.width * 0.5 / zoom + margin;
+    const halfH = this.height * 0.5 / zoom + margin;
+    const minX = camera.x - halfW;
+    const maxX = camera.x + halfW;
+    const minY = camera.y - halfH;
+    const maxY = camera.y + halfH;
+    const data = this.cpuInstances;
+    const count = this.instanceCount;
+    const minWorld = 1.2 / zoom;
+    let visible = 0;
+    for (let i = 0; i < count; i++) {
+      const f = i * 12;
+      const w = data[f + 2];
+      const h = data[f + 3];
+      if (Math.max(w, h) < minWorld) continue;
+      const x = data[f];
+      const y = data[f + 1];
+      if (x + w < minX || x > maxX || y + h < minY || y > maxY) continue;
+      visible++;
+    }
+    if (visible > count * 0.75) {
+      this.culledDraw = false;
+      this.visibleCount = count;
+      return;
+    }
+    if (visible === 0) {
+      this.culledDraw = true;
+      this.visibleCount = 0;
+      return;
+    }
+    if (visible > this.cullCapacity) {
+      this.cullBuffer?.destroy();
+      this.cullCapacity = Math.max(256, Math.ceil(visible * 1.25));
+      this.cullBuffer = this.device.createBuffer({
+        size: this.cullCapacity * 48,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      });
+      this.cullScratch = new Float32Array(this.cullCapacity * 12);
+    }
+    let dst = 0;
+    for (let i = 0; i < count; i++) {
+      const f = i * 12;
+      const w = data[f + 2];
+      const h = data[f + 3];
+      if (Math.max(w, h) < minWorld) continue;
+      const x = data[f];
+      const y = data[f + 1];
+      if (x + w < minX || x > maxX || y + h < minY || y > maxY) continue;
+      this.cullScratch.set(data.subarray(f, f + 12), dst);
+      dst += 12;
+    }
+    if (this.cullBuffer) {
+      this.device.queue.writeBuffer(this.cullBuffer, 0, this.cullScratch.buffer, 0, visible * 48);
+      this.visibleCount = visible;
+      this.culledDraw = true;
     }
   }
 
@@ -400,12 +480,17 @@ export class WebGPURenderer implements Renderer {
     pass.setBindGroup(0, this.cameraBindGroup);
     pass.draw(3);
 
+    this.updateCulling(camera);
     if (this.instanceBuffer && this.instanceCount > 0) {
-      pass.setPipeline(this.cardPipeline);
-      pass.setBindGroup(0, this.cameraBindGroup);
-      pass.setBindGroup(1, this.atlasBindGroup);
-      pass.setVertexBuffer(0, this.instanceBuffer);
-      pass.draw(6, this.instanceCount);
+      const drawBuffer = this.culledDraw ? this.cullBuffer : this.instanceBuffer;
+      const drawCount = this.culledDraw ? this.visibleCount : this.instanceCount;
+      if (drawBuffer && drawCount > 0) {
+        pass.setPipeline(this.cardPipeline);
+        pass.setBindGroup(0, this.cameraBindGroup);
+        pass.setBindGroup(1, this.atlasBindGroup);
+        pass.setVertexBuffer(0, drawBuffer);
+        pass.draw(6, drawCount);
+      }
     }
 
     if (this.overlayBuffer && this.overlayCount > 0) {
@@ -420,6 +505,7 @@ export class WebGPURenderer implements Renderer {
 
   destroy(): void {
     this.instanceBuffer?.destroy();
+    this.cullBuffer?.destroy();
     this.overlayBuffer?.destroy();
     this.cameraBuffer?.destroy();
   }

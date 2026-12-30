@@ -1548,12 +1548,81 @@ async function copyText(text: string, okMessage: string) {
   }
 }
 
+let modalReturnFocus: HTMLElement | null = null;
+
+function rememberModalFocus() {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && !active.closest('.import-dialog, .archive-history, .shortcut-help')) {
+    modalReturnFocus = active;
+  }
+}
+
+function restoreModalFocus() {
+  const target = modalReturnFocus;
+  modalReturnFocus = null;
+  if (target && target.isConnected) target.focus();
+}
+
+function modalFocusables(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+}
+
+function focusModal(container: HTMLElement) {
+  const first = modalFocusables(container)[0];
+  if (first) first.focus();
+}
+
+function activeDialog(): HTMLElement | null {
+  for (const id of ['shortcut-help', 'import-dialog', 'archive-history']) {
+    const el = $(id);
+    if (!el.classList.contains('hidden')) return el;
+  }
+  return null;
+}
+
+function trapModalFocus(e: KeyboardEvent, container: HTMLElement) {
+  const items = modalFocusables(container);
+  if (items.length === 0) {
+    e.preventDefault();
+    return;
+  }
+  const active = document.activeElement as HTMLElement | null;
+  const idx = active ? items.indexOf(active) : -1;
+  if (e.shiftKey) {
+    if (idx <= 0) {
+      e.preventDefault();
+      items[items.length - 1].focus();
+    }
+  } else if (idx === -1 || idx >= items.length - 1) {
+    e.preventDefault();
+    items[0].focus();
+  }
+}
+
+function closeArchiveHistory() {
+  const host = $('archive-history');
+  if (host.classList.contains('hidden')) return;
+  host.classList.add('hidden');
+  restoreModalFocus();
+}
+
+function closeImportDialog() {
+  const host = $('import-dialog');
+  if (host.classList.contains('hidden')) return;
+  host.classList.add('hidden');
+  restoreModalFocus();
+}
+
 async function openArchiveHistory() {
   const host = $('archive-history');
   archiveDetailId = null;
   archiveConfirmId = null;
+  rememberModalFocus();
   host.classList.remove('hidden');
   host.innerHTML = `<div class="archive-panel" role="dialog" aria-modal="true" aria-label="归档事务历史"><div class="archive-head"><div><h2>归档事务历史</h2><small>显式归档 · 可还原 · 原始文件零改动</small></div><button class="archive-close" data-archive-close>关闭</button></div><div class="archive-tools"><div class="archive-filters" id="archive-filters"></div><span class="archive-count" id="archive-count"></span></div><div class="archive-list"><div class="archive-empty">加载归档事务…</div></div></div>`;
+  focusModal(host);
   try {
     const res = await getArchiveHistory();
     archiveTransactions = res.transactions;
@@ -1706,8 +1775,10 @@ function openImportDialog() {
   importFileSize = 0;
   importPayload = null;
   importError = '';
+  rememberModalFocus();
   renderImportDialog();
   $('import-dialog').classList.remove('hidden');
+  focusModal($('import-dialog'));
 }
 
 async function confirmImport() {
@@ -1720,7 +1791,7 @@ async function confirmImport() {
   try {
     const res = await importTopology(importPayload);
     toast(`已导入拓扑：${res.imported.files} 文件 / ${res.imported.islands} 岛屿 / ${res.imported.stacks} 栈 / ${res.imported.edges} 边`, 'ok');
-    $('import-dialog').classList.add('hidden');
+    closeImportDialog();
     importPayload = null;
     selectedId = null;
     selectedIslandId = null;
@@ -1990,6 +2061,11 @@ function setupEvents() {
   });
 
   window.addEventListener('keydown', (e) => {
+    const openDialog = activeDialog();
+    if (openDialog && e.key === 'Tab') {
+      trapModalFocus(e, openDialog);
+      return;
+    }
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       if (e.key === 'Escape') {
         (e.target as HTMLElement).blur();
@@ -2038,11 +2114,11 @@ function setupEvents() {
       hideContextMenu();
       searchResultsEl.classList.add('hidden');
       if (!$('import-dialog').classList.contains('hidden')) {
-        $('import-dialog').classList.add('hidden');
+        closeImportDialog();
         return;
       }
       if (!$('archive-history').classList.contains('hidden')) {
-        $('archive-history').classList.add('hidden');
+        closeArchiveHistory();
         return;
       }
       return;
@@ -2095,7 +2171,7 @@ function setupEvents() {
   $('import-dialog').addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
     if (target.id === 'import-dialog' || target.closest('[data-import-close]')) {
-      $('import-dialog').classList.add('hidden');
+      closeImportDialog();
       return;
     }
     if (target.closest('[data-import-choose]')) {
@@ -2116,7 +2192,7 @@ function setupEvents() {
   $('archive-history').addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
     if (target.id === 'archive-history' || target.closest('[data-archive-close]')) {
-      $('archive-history').classList.add('hidden');
+      closeArchiveHistory();
       return;
     }
     const filterBtn = target.closest<HTMLElement>('[data-archive-filter]');
@@ -2399,11 +2475,17 @@ function findIslandAt(wx: number, wy: number): ClusterIsland | null {
 }
 
 function openShortcutHelp() {
-  $('shortcut-help').classList.remove('hidden');
+  rememberModalFocus();
+  const host = $('shortcut-help');
+  host.classList.remove('hidden');
+  focusModal(host);
 }
 
 function closeShortcutHelp() {
-  $('shortcut-help').classList.add('hidden');
+  const host = $('shortcut-help');
+  if (host.classList.contains('hidden')) return;
+  host.classList.add('hidden');
+  restoreModalFocus();
 }
 
 function searchGroupOf(kind: string): SearchGroup {
@@ -2426,6 +2508,7 @@ function renderSearchResults(query: string) {
   if (!q) {
     searchResultsEl.classList.add('hidden');
     searchResultsEl.innerHTML = '';
+    searchInput.setAttribute('aria-expanded', 'false');
     searchActiveIndex = -1;
     return;
   }
@@ -2458,7 +2541,7 @@ function renderSearchResults(query: string) {
     shown
       .map((f, idx) => {
         const isl = islands.get(f.island_id);
-        return `<button class="search-item ${idx === searchActiveIndex ? 'active' : ''}" data-file-id="${f.id}">
+        return `<button class="search-item ${idx === searchActiveIndex ? 'active' : ''}" data-file-id="${f.id}" aria-selected="${idx === searchActiveIndex}">
         <span class="tt-dot kind-${f.kind}"></span>
         <span class="search-name">${highlightSearchMatch(f.file_name, q)}</span>
         <span class="search-meta">${isl ? escapeHtml(isl.inferred_title) : kindLabel(f.kind)} · ${escapeHtml(f.extension || kindLabel(f.kind))}</span>
@@ -2466,6 +2549,7 @@ function renderSearchResults(query: string) {
       })
       .join('');
   searchResultsEl.classList.remove('hidden');
+  searchInput.setAttribute('aria-expanded', 'true');
 }
 
 void init();
