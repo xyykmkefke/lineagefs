@@ -373,6 +373,71 @@ pub struct ArchiveAudit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveRepairAction {
+    pub transaction_id: u64,
+    pub file_id: Option<FileId>,
+    pub kind: String,
+    pub path: String,
+    pub target_path: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveRepairReport {
+    pub dry_run: bool,
+    pub applied: usize,
+    pub actions: Vec<ArchiveRepairAction>,
+    pub unfixable: Vec<ArchiveAuditIssue>,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveBackup {
+    pub format: String,
+    #[serde(default)]
+    pub generated_at_ms: Option<i64>,
+    #[serde(default)]
+    pub version: Option<String>,
+    pub transactions: Vec<ArchiveTransaction>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveBackupReport {
+    pub format: String,
+    pub dry_run: bool,
+    pub total_transactions: usize,
+    pub existing_transactions: usize,
+    pub missing_transactions: usize,
+    pub conflicting_transactions: usize,
+    pub imported_transactions: usize,
+    pub total_moves: usize,
+    pub missing_files: usize,
+    pub issues: Vec<String>,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub file_id: FileId,
+    pub file_name: String,
+    pub uri: String,
+    pub extension: String,
+    pub kind: String,
+    pub score: f64,
+    pub snippet: String,
+    pub matched_fields: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResponse {
+    pub query: String,
+    pub group: String,
+    pub total: usize,
+    pub engine: String,
+    pub hits: Vec<SearchHit>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TopologyExport {
     pub format: String,
     pub exported_at_ms: i64,

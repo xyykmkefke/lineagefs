@@ -4,6 +4,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use crossbeam_channel::unbounded;
 use lineagefs_core::layout::LayoutConfig;
+use lineagefs_core::lineage::make_test_node;
+use lineagefs_core::model::FileFeatures;
 use lineagefs_daemon::engine::GraphEngine;
 use lineagefs_daemon::server::{build_router, AppState};
 use lineagefs_store::Store;
@@ -468,4 +470,47 @@ async fn get_requires_token_and_accepts_cookie_header_or_query() {
     assert!(set_cookie.contains("lineagefs_token=test-token"), "{set_cookie}");
     assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
     assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
+}
+
+
+#[tokio::test]
+async fn search_endpoint_returns_fts_hits_and_respects_group() {
+    let state = test_state();
+    let f1 = make_test_node(1, "budget_notes.md", 100, vec![1]);
+    let f2 = make_test_node(2, "pipeline.py", 200, vec![2]);
+    state
+        .store
+        .replace_graph(
+            &[f1, f2],
+            &[
+                FileFeatures {
+                    file_id: 1,
+                    text_excerpt: "quarterly photometry telescope budget forecast".into(),
+                    keywords: vec!["budget".into(), "photometry".into()],
+                    ..Default::default()
+                },
+                FileFeatures {
+                    file_id: 2,
+                    text_excerpt: "code photometry pipeline".into(),
+                    keywords: vec!["pipeline".into()],
+                    ..Default::default()
+                },
+            ],
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap();
+    let app = build_router(state);
+    let (status, json) = get_json(app.clone(), "/api/search?q=photometry&limit=10").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["engine"], "fts5-unicode61");
+    assert_eq!(json["total"], 2);
+    assert_eq!(json["hits"].as_array().unwrap().len(), 2);
+    assert!(json["hits"][0]["snippet"].as_str().unwrap().contains("photometry"));
+    let (_, table) = get_json(app.clone(), "/api/search?q=photometry&group=table").await;
+    assert_eq!(table["total"], 0);
+    let (_, code) = get_json(app, "/api/search?q=photometry&group=code").await;
+    assert_eq!(code["total"], 1);
+    assert_eq!(code["hits"][0]["file_id"], 2);
 }

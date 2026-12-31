@@ -69,3 +69,12 @@
 - 清理 `~/.capy/work/` 临时目录（保留 prepublic backup bundle 与 mailmap）；本地 release 保持 v1.1.10 且 `validate_release.py` 通过，47820 运行 v1.1.10 demo daemon。
 - 仍待人工：Narrator/NVDA 听测（清单见 `LineageFS-人工无障碍验收清单.md`，含新增 J 项）；完整 WCAG 逐项人工审查。自动化 axe/AX/reduced-motion/E2E 已全部通过。
 - 后续建议：将 release 校验脚本扩展为可选签名/SBOM；在真实大语料上复测归档审计与 doctor；继续评估 Canvas2D 更大规模与 WebGPU 交互流畅度。
+
+## 后续迭代：v1.1.11（归档自愈、FTS5 与版本检查）
+
+- **归档自愈**：`repair_archive(dry_run)` + `doctor --fix [--apply]`；安全修复 committed 缺失归档但原文件已回位（mark restored）、restored 缺原文件但归档存在（restore original）、restored 残留归档副本（移入 `.lineage_archive/_residual/tx<id>/` 隔离，不删除）；冲突/双缺失列为 unfixable。store 测试含 dry-run/apply/quarantine 断言。
+- **备份恢复演练**：`sync_archive_backup` + `audit --verify-backup/--restore-backup [--apply]`；校验格式/事务结构/与现有 DB 冲突/磁盘路径状态；可仅导入缺失事务元数据（不移动物理文件）；store 与 CLI 测试通过。
+- **FTS5 全文检索**：`file_search` FTS5（unicode61）索引文件名/URI/扩展名/关键词/摘要（16 KiB），BM25 排序、摘要片段与命中字段；短查询/子串/中文回退 LIKE；扫描/增量/删除同步索引，旧 DB 打开自动回填；新增 token 保护的 `GET /api/search`；Web 搜索接入并显示摘要/命中字段/FTS5 标记；E2E 新增 `search-api-fts`、`search-content-fts`。
+- **本地版本检查**：Vite 注入 `__APP_VERSION__`；状态栏版本徽章加载时对比 daemon `/api/health.version`，不一致时红色警告 + Toast，可点击复检；`window.__lineagefs.versionInfo` / `checkVersion()`；桌面壳启动时探测同目录 daemon 二进制 `--version` 并在不一致时输出警告；E2E 新增 `version-check`；无云端调用。
+- **发布加固**：`validate_release.py` 新增 portable zip 内二进制/README 哈希一致性与 web dist/demo_data 压缩包内容检查；修复 `package_release.py` 便携 zip 在复制 README 前构建导致缺少 README 的问题；`desktop-smoke` 增加 daemon 健康版本与 workspace 版本一致性断言。
+- **验证**：store 7 / daemon 17 / core 24 / gpu 4 / bridge 3 通过；E2E 63/63（WebGPU 与 Canvas2D）、a11y 0/0/0；v1.1.11 发布与本地同步结果见最终交付摘要。

@@ -194,6 +194,8 @@ jobs:
             throw "desktop shell did not start bundled daemon"
           }
           $h | ConvertTo-Json -Depth 2
+          $expectedVersion = (python scripts/validate_release.py --print-version).Trim()
+          if ($h.version -ne $expectedVersion) { throw "desktop smoke daemon version $($h.version) != expected $expectedVersion" }
           $closed = $desktop.CloseMainWindow()
           if (-not $closed) {
             Stop-Process -Id $desktop.Id -Force -ErrorAction SilentlyContinue

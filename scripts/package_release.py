@@ -85,11 +85,11 @@ def build_portable_zip():
     tmp.replace(out)
     print("built portable zip", out, out.stat().st_size)
 
-build_portable_zip()
-
 copy_if_exists(proj / "LICENSE", rel / "LICENSE")
 copy_if_exists(proj / "CHANGELOG.md", rel / "CHANGELOG.md")
 copy_if_exists(proj / "scripts/release_README.txt", rel / "README.txt")
+
+build_portable_zip()
 
 docs = rel / "docs"
 docs.mkdir(exist_ok=True)

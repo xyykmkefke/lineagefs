@@ -206,6 +206,54 @@ def scan_release_binaries(rel: Path, proj: Path) -> tuple[list[str], int]:
     return deduped, scanned
 
 
+def check_archives(rel: Path) -> list[str]:
+    issues: list[str] = []
+
+    def digest(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    portable = rel / "LineageFS-portable-win64.zip"
+    if portable.is_file():
+        try:
+            with zipfile.ZipFile(portable) as zf:
+                names = set(zf.namelist())
+                for inner, top in [
+                    ("LineageFS/lineagefs-daemon.exe", "lineagefs-daemon.exe"),
+                    ("LineageFS/lineagefs-desktop.exe", "lineagefs-desktop.exe"),
+                    ("LineageFS/README.txt", "README.txt"),
+                ]:
+                    if inner not in names:
+                        issues.append(f"portable zip missing {inner}")
+                    elif (rel / top).is_file():
+                        if hashlib.sha256(zf.read(inner)).hexdigest() != digest(rel / top):
+                            issues.append(f"portable zip {inner} differs from top-level {top}")
+                if "LineageFS/packages/lighttable-web/dist/index.html" not in names:
+                    issues.append("portable zip missing lighttable-web dist index.html")
+                if not any(name.startswith("LineageFS/demo_data/") and not name.endswith("/") for name in names):
+                    issues.append("portable zip missing demo_data files")
+        except Exception as exc:
+            issues.append(f"cannot inspect portable zip: {exc}")
+
+    web_zip = rel / "lighttable-web-dist.zip"
+    if web_zip.is_file():
+        try:
+            with zipfile.ZipFile(web_zip) as zf:
+                if "dist/index.html" not in set(zf.namelist()):
+                    issues.append("lighttable-web-dist.zip missing dist/index.html")
+        except Exception as exc:
+            issues.append(f"cannot inspect lighttable-web-dist.zip: {exc}")
+
+    demo_zip = rel / "demo_data.zip"
+    if demo_zip.is_file():
+        try:
+            with zipfile.ZipFile(demo_zip) as zf:
+                if not any(n.startswith("demo_data/") and not n.endswith("/") for n in zf.namelist()):
+                    issues.append("demo_data.zip missing demo_data files")
+        except Exception as exc:
+            issues.append(f"cannot inspect demo_data.zip: {exc}")
+    return issues
+
+
 def validate(
     rel: Path,
     version: str,
@@ -289,6 +337,8 @@ def validate(
                     notes.append("daemon doctor: OK")
             except Exception as exc:
                 issues.append(f"failed to run daemon doctor: {exc}")
+
+    issues.extend(check_archives(rel))
 
     path_findings, scanned = scan_release_binaries(rel, proj)
     issues.extend(f"local path leak: {item}" for item in path_findings)

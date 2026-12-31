@@ -5,6 +5,7 @@ import type {
   LineageView,
   MetaResponse,
   QuickLookData,
+  SearchResponse,
   StackDetail,
 } from './types';
 
@@ -272,4 +273,11 @@ export function thumbnailUrl(id: number, size = 512): string {
 
 export function rawUrl(id: number): string {
   return `/api/raw/${id}`;
+}
+
+export async function searchFiles(q: string, group = 'all', limit = 20): Promise<SearchResponse> {
+  const params = new URLSearchParams({ q, group, limit: String(limit) });
+  const r = await fetch(`/api/search?${params.toString()}`);
+  if (!r.ok) throw new Error(`search ${r.status}`);
+  return r.json();
 }

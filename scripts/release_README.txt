@@ -1,19 +1,19 @@
-LineageFS v1.1.10 release bundle
+LineageFS v1.1.11 release bundle
 ================================
 
 Contents
 --------
-- lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore / doctor / compact / audit; includes topology import API and watcher suppression)
-- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.10 UI)
+- lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore / doctor [--fix] / compact / audit [--verify-backup/--restore-backup]; FTS5 search API; topology import API; watcher suppression)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.11 UI)
 - demo_data/                120-file, 4-island demo corpus
 - demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 436 edges; daemon can rescan)
 - lineagefs-desktop.exe     Tauri v2 desktop shell (release build)
-- LineageFS_1.1.10_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
-- LineageFS_1.1.10_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.1.11_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.1.11_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
 - LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
 - SHA256SUMS.txt            SHA-256 checksums
 - LICENSE                   MIT license
-- CHANGELOG.md              v1.1.10 changelog
+- CHANGELOG.md              v1.1.11 changelog
 - docs/                     Chinese reports (including second/third-phase plans and acceptance reports)
 
 Quick start
@@ -26,8 +26,17 @@ Quick start
    lineagefs-desktop.exe
    The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
 
-v1.1.10 highlights
+v1.1.11 highlights
 ------------------
+- Archive self-heal: `doctor --fix` (dry-run) / `doctor --fix --apply` conservatively marks committed transactions restored when originals are back, restores missing originals from archived copies, and quarantines residual archived copies into `.lineage_archive/_residual/tx<id>/` without deleting files; unresolved conflicts are reported as unfixable.
+- Archive backup verify/import drill: `audit --verify-backup <json>`, `audit --restore-backup <json>` (dry-run) and `--apply` validate `lineagefs-archive-audit/v1` structure, conflicts and on-disk state, and can import missing transaction metadata without moving physical files.
+- FTS5 full-text search: `file_search` FTS5 virtual table indexes file name, URI, extension, keywords and text excerpt (first 16 KiB) with BM25 ranking; short/substring/Chinese fallback to LIKE; index stays in sync with scans/incremental updates and auto-backfills old DBs; new token-protected `GET /api/search?q=&group=&limit=`; Web search shows content snippets, matched fields and FTS5 engine label.
+- Local version check (no cloud calls): Web UI status bar shows clickable `v<version>` badge comparing UI build version with daemon `/api/health.version` and warns on mismatch; desktop shell probes the bundled daemon binary `--version` at startup and logs mismatches; `window.__lineagefs.versionInfo` / `checkVersion()` are available for automation.
+- Release hardening: `validate_release.py` now verifies portable zip inner binary/README hashes and contents of web dist/demo_data zips; fixed `package_release.py` ordering so portable zip includes README.txt; desktop-smoke CI asserts health version equals workspace version.
+- Tests: E2E 63/63 in WebGPU and forced Canvas2D (version check, FTS search API/UI content search); store 7 / core 24 / gpu 4 / bridge 3 / daemon 17 (lib 1 + incremental 2 + cli 3 + server_api 11).
+
+v1.1.10 highlights (retained)
+----------------------------------
 - Maintenance CLI: `doctor` (SQLite integrity_check, file/island/stack/edge stats, mounted root readability, archive audit, web dist/version report; JSON or text), `compact` (WAL checkpoint TRUNCATE + VACUUM with before/after DB bytes), `audit` (structured archive audit).
 - Archive audit/export: store `audit_archive()` checks committed archived files, occupied original paths, restored residuals/missing originals, and unexpected statuses (restored transactions superseded by a later archive of the same paths are not false positives); daemon adds `GET /api/archive/audit` and `GET /api/archive/export?format=json|markdown`.
 - Web archive audit UI: "导出审计 JSON" / "复制审计 Markdown" buttons, audit status count with role=status/aria-live, per-transaction issue badges and detail audit status/issues list.
@@ -54,6 +63,8 @@ Notes
 - API auth: all /api/* except /api/health require X-LineageFS-Token header, lineagefs_token cookie (set by /api/health; HttpOnly; SameSite=Strict), or ?token= query; missing/wrong token returns 401. Static assets and /api/health are reachable without a token.
 - Browser 100k view (real 100,020-file graph, Edge WebGPU BC7 4096²): 2.65s load, 112fps fit-all, 149fps focused, 20MB VRAM.
 - Archive history: top-bar 归档历史 lists transactions, supports status filters, audit export/status, full detail, restore confirmation (with diff preview) and restore; /api/archive/history, /api/archive/preview, /api/restore/preview, /api/archive/audit, /api/archive/export.
+- Search: `/api/search?q=...&group=all|document|pdf|table|code|media|other&limit=20` uses FTS5 BM25 over name/URI/extension/keywords/text excerpt with LIKE fallback; UI shows snippets and matched fields.
+- Version check: click the `v1.1.11` status-bar badge to re-check UI vs daemon version; no network/cloud calls are made.
 - Release validation: `python scripts/validate_release.py --dir release` checks version alignment, SHA256SUMS, daemon --version/doctor and local-path leaks; `python scripts/sync_local_release.py` syncs a published release into ../release and restarts 47820.
 - Release assets from v1.1.2 onward are built and published by GitHub Actions; old v1.0.0/v1.1.0/v1.1.1 assets with local build paths were removed (release history retained with note).
 - Still manual/deferred: human screen-reader walkthrough (see docs/LineageFS-人工无障碍验收清单.md) and full manual WCAG review; automated axe/AX/E2E checks pass.

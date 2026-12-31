@@ -91,6 +91,14 @@ fn start_daemon(app: &tauri::AppHandle) -> Option<Child> {
     }
 
     let daemon = resolve_daemon_bin()?;
+    if let Some(daemon_version) = probe_daemon_version(&daemon) {
+        let desktop_version = env!("CARGO_PKG_VERSION");
+        if daemon_version != desktop_version {
+            eprintln!(
+                "[lineagefs-desktop] version mismatch: desktop v{desktop_version} vs daemon v{daemon_version}"
+            );
+        }
+    }
     let root = resolve_root(app);
     let db = resolve_db_path(app);
     let web_dist = resolve_web_dist(app);
@@ -125,6 +133,17 @@ fn start_daemon(app: &tauri::AppHandle) -> Option<Child> {
             None
         }
     }
+}
+
+fn probe_daemon_version(bin: &Path) -> Option<String> {
+    let output = Command::new(bin).arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.trim()
+        .strip_prefix("lineagefs-daemon ")
+        .map(|v| v.trim().to_string())
 }
 
 fn resolve_daemon_bin() -> Option<PathBuf> {

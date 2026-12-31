@@ -103,6 +103,25 @@ export interface BridgeInfo {
   token: string;
 }
 
+export interface SearchHit {
+  file_id: number;
+  file_name: string;
+  uri: string;
+  extension: string;
+  kind: string;
+  score: number;
+  snippet: string;
+  matched_fields: string[];
+}
+
+export interface SearchResponse {
+  query: string;
+  group: string;
+  total: number;
+  engine: string;
+  hits: SearchHit[];
+}
+
 export interface Health {
   status: string;
   version: string;

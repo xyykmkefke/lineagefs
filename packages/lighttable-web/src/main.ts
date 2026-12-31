@@ -1,4 +1,6 @@
 import './styles.css';
+
+declare const __APP_VERSION__: string;
 import {
   getArchiveAudit,
   getArchiveExport,
@@ -13,6 +15,7 @@ import {
   importTopology,
   postJson,
   restoreArchive,
+  searchFiles,
   type ArchiveAudit,
   type ArchivePreview,
   type ArchiveTransaction,
@@ -41,6 +44,8 @@ import {
   type LineageView,
   type MetaResponse,
   type VersionStack,
+  type SearchHit,
+  type SearchResponse,
 } from './types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -363,6 +368,12 @@ const SEARCH_GROUPS: { id: SearchGroup; label: string }[] = [
 ];
 let searchFilter: SearchGroup = 'all';
 let searchActiveIndex = -1;
+let searchServerSeq = 0;
+let searchServerTimer: number | null = null;
+let searchEngineLabel = 'local';
+
+let versionInfo = { ui: __APP_VERSION__, daemon: '', compatible: false, checkedAtMs: 0 };
+let versionMismatchWarned = false;
 
 let importFileName = '';
 let importFileSize = 0;
@@ -428,6 +439,8 @@ async function init() {
     get currentLineage() { return currentLineage; },
     get quicklook() { return quicklook; },
     get renderer() { return renderer; },
+    get versionInfo() { return versionInfo; },
+    checkVersion,
     get fps() { return fpsValue; },
     get edgeCount() { return edgeCount; },
     selectFile,
@@ -449,6 +462,7 @@ async function loadInitial() {
   try {
     health = await getHealth();
     wsToken = health.ws_token;
+    updateVersionInfo(health.version || '');
     const [meta, instances] = await Promise.all([getMeta(), getInstances()]);
     applyMeta(meta, instances, true);
     updateStats();
@@ -2372,6 +2386,11 @@ function setupEvents() {
     if (target.id === 'import-confirm') void confirmImport();
   });
   $('btn-archive-history').addEventListener('click', () => void openArchiveHistory());
+  $('status-version').addEventListener('click', () => {
+    void checkVersion().then((info) => {
+      if (info.compatible) toast(`版本一致 · v${info.ui}`, 'ok');
+    });
+  });
   $('btn-help').addEventListener('click', () => {
     if ($('shortcut-help').classList.contains('hidden')) openShortcutHelp();
     else closeShortcutHelp();
@@ -2712,53 +2731,134 @@ function highlightSearchMatch(text: string, q: string): string {
   return `${escapeHtml(text.slice(0, idx))}<mark>${escapeHtml(text.slice(idx, idx + q.length))}</mark>${escapeHtml(text.slice(idx + q.length))}`;
 }
 
+function updateVersionInfo(daemonVersion: string) {
+  const ui = __APP_VERSION__;
+  const compatible = Boolean(daemonVersion) && daemonVersion === ui;
+  versionInfo = { ui, daemon: daemonVersion, compatible, checkedAtMs: Date.now() };
+  const el = $('status-version');
+  el.textContent = `v${ui}`;
+  el.classList.toggle('version-mismatch', !compatible);
+  el.title = compatible
+    ? `版本一致 · UI v${ui} / daemon v${daemonVersion}`
+    : `版本不一致 · UI v${ui} / daemon v${daemonVersion || '未知'}`;
+  if (!compatible && !versionMismatchWarned) {
+    versionMismatchWarned = true;
+    toast(`版本不一致：UI v${ui} / daemon v${daemonVersion || '未知'}，请同步 release`, 'warn');
+  }
+}
+
+async function checkVersion() {
+  try {
+    const h = await getHealth();
+    wsToken = h.ws_token || wsToken;
+    updateVersionInfo(h.version || '');
+  } catch (err) {
+    toast(`版本检查失败：${(err as Error).message}`, 'error');
+  }
+  return versionInfo;
+}
+
+function localSearchMatches(qLower: string): FileMeta[] {
+  const matches: FileMeta[] = [];
+  for (const f of files.values()) {
+    if (searchFilter !== 'all' && searchGroupOf(f.kind) !== searchFilter) continue;
+    const isl = islands.get(f.island_id);
+    const hay = [f.file_name, f.uri, f.extension, isl?.inferred_title || '', (isl?.keywords || []).join(' ')].join('\n').toLowerCase();
+    if (hay.includes(qLower)) matches.push(f);
+  }
+  matches.sort((a, b) => {
+    const an = a.file_name.toLowerCase();
+    const bn = b.file_name.toLowerCase();
+    const ap = an.startsWith(qLower) ? 0 : an.includes(qLower) ? 1 : 2;
+    const bp = bn.startsWith(qLower) ? 0 : bn.includes(qLower) ? 1 : 2;
+    return ap - bp || an.localeCompare(bn) || a.id - b.id;
+  });
+  return matches;
+}
+
+function searchFieldLabel(field: string): string {
+  const labels: Record<string, string> = {
+    file_name: '文件名',
+    uri: 'URI',
+    extension: '扩展名',
+    keywords: '关键词',
+    content: '内容',
+  };
+  return labels[field] || field;
+}
+
+function renderSearchPanel(
+  q: string,
+  rows: { file: FileMeta; snippet?: string; matched?: string[] }[],
+  total: number,
+  engine: string,
+) {
+  searchEngineLabel = engine;
+  const qLower = q.toLowerCase();
+  const chips = SEARCH_GROUPS.map(
+    (g) => `<button class="search-filter ${searchFilter === g.id ? 'active' : ''}" data-search-filter="${g.id}" role="tab" aria-selected="${searchFilter === g.id}">${g.label}</button>`,
+  ).join('');
+  const engineLabel = engine === 'fts5-unicode61' ? ' · FTS5' : engine === 'like-fallback' ? ' · 子串' : '';
+  const head = `<div class="search-head"><div class="search-filters" role="tablist" aria-label="搜索类型筛选">${chips}</div><span class="search-count">${total} 个匹配${engineLabel}${total > rows.length ? ` · 显示前 ${rows.length}` : ''}</span></div>`;
+  if (!rows.length) {
+    searchResultsEl.innerHTML = `${head}<div class="search-empty">没有匹配的文件${searchFilter !== 'all' ? '，可切换到“全部”试试' : ''}</div>`;
+    searchResultsEl.classList.remove('hidden');
+    searchInput.setAttribute('aria-expanded', 'true');
+    return;
+  }
+  searchResultsEl.innerHTML =
+    head +
+    rows
+      .map(({ file: f, snippet, matched }, idx) => {
+        const isl = islands.get(f.island_id);
+        const snippetHtml = snippet ? `<span class="search-snippet">${highlightSearchMatch(snippet, qLower)}</span>` : '';
+        const fieldText = matched?.length ? ` · ${matched.map(searchFieldLabel).join('/')}` : '';
+        return `<button class="search-item ${idx === searchActiveIndex ? 'active' : ''}" data-file-id="${f.id}" aria-selected="${idx === searchActiveIndex}">
+        <span class="tt-dot kind-${f.kind}"></span>
+        <span class="search-main"><span class="search-name">${highlightSearchMatch(f.file_name, qLower)}</span>${snippetHtml}</span>
+        <span class="search-meta">${isl ? escapeHtml(isl.inferred_title) : kindLabel(f.kind)} · ${escapeHtml(f.extension || kindLabel(f.kind))}${escapeHtml(fieldText)}</span>
+      </button>`;
+      })
+      .join('');
+  searchResultsEl.classList.remove('hidden');
+  searchInput.setAttribute('aria-expanded', 'true');
+}
+
+function scheduleServerSearch(q: string) {
+  const seq = ++searchServerSeq;
+  if (searchServerTimer != null) window.clearTimeout(searchServerTimer);
+  searchServerTimer = window.setTimeout(() => {
+    searchServerTimer = null;
+    void searchFiles(q, searchFilter, 20)
+      .then((res: SearchResponse) => {
+        if (seq !== searchServerSeq || searchInput.value.trim() !== q) return;
+        const rows = res.hits
+          .map((h: SearchHit) => ({ file: files.get(h.file_id), snippet: h.snippet, matched: h.matched_fields }))
+          .filter((row): row is { file: FileMeta; snippet: string; matched: string[] } => !!row.file);
+        renderSearchPanel(q, rows, res.total, res.engine);
+      })
+      .catch(() => undefined);
+  }, 60);
+}
+
 function renderSearchResults(query: string) {
-  const q = query.trim().toLowerCase();
-  if (!q) {
+  const raw = query.trim();
+  if (!raw) {
+    searchServerSeq += 1;
+    if (searchServerTimer != null) {
+      window.clearTimeout(searchServerTimer);
+      searchServerTimer = null;
+    }
     searchResultsEl.classList.add('hidden');
     searchResultsEl.innerHTML = '';
     searchInput.setAttribute('aria-expanded', 'false');
     searchActiveIndex = -1;
     return;
   }
-  const matches: FileMeta[] = [];
-  for (const f of files.values()) {
-    if (searchFilter !== 'all' && searchGroupOf(f.kind) !== searchFilter) continue;
-    const isl = islands.get(f.island_id);
-    const hay = [f.file_name, f.uri, f.extension, isl?.inferred_title || '', (isl?.keywords || []).join(' ')].join('\n').toLowerCase();
-    if (hay.includes(q)) matches.push(f);
-  }
-  matches.sort((a, b) => {
-    const an = a.file_name.toLowerCase();
-    const bn = b.file_name.toLowerCase();
-    const ap = an.startsWith(q) ? 0 : an.includes(q) ? 1 : 2;
-    const bp = bn.startsWith(q) ? 0 : bn.includes(q) ? 1 : 2;
-    return ap - bp || an.localeCompare(bn) || a.id - b.id;
-  });
-  const shown = matches.slice(0, 12);
-  const chips = SEARCH_GROUPS.map(
-    (g) => `<button class="search-filter ${searchFilter === g.id ? 'active' : ''}" data-search-filter="${g.id}" role="tab" aria-selected="${searchFilter === g.id}">${g.label}</button>`,
-  ).join('');
-  const head = `<div class="search-head"><div class="search-filters" role="tablist" aria-label="搜索类型筛选">${chips}</div><span class="search-count">${matches.length} 个匹配${matches.length > shown.length ? ` · 显示前 ${shown.length}` : ''}</span></div>`;
-  if (!shown.length) {
-    searchResultsEl.innerHTML = `${head}<div class="search-empty">没有匹配的文件${searchFilter !== 'all' ? '，可切换到“全部”试试' : ''}</div>`;
-    searchResultsEl.classList.remove('hidden');
-    return;
-  }
-  searchResultsEl.innerHTML =
-    head +
-    shown
-      .map((f, idx) => {
-        const isl = islands.get(f.island_id);
-        return `<button class="search-item ${idx === searchActiveIndex ? 'active' : ''}" data-file-id="${f.id}" aria-selected="${idx === searchActiveIndex}">
-        <span class="tt-dot kind-${f.kind}"></span>
-        <span class="search-name">${highlightSearchMatch(f.file_name, q)}</span>
-        <span class="search-meta">${isl ? escapeHtml(isl.inferred_title) : kindLabel(f.kind)} · ${escapeHtml(f.extension || kindLabel(f.kind))}</span>
-      </button>`;
-      })
-      .join('');
-  searchResultsEl.classList.remove('hidden');
-  searchInput.setAttribute('aria-expanded', 'true');
+  const qLower = raw.toLowerCase();
+  const local = localSearchMatches(qLower);
+  renderSearchPanel(raw, local.slice(0, 12).map((f) => ({ file: f })), local.length, 'local');
+  scheduleServerSearch(raw);
 }
 
 void init();

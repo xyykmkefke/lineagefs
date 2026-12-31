@@ -529,3 +529,10 @@ button:focus-visible,
     scroll-behavior: auto !important;
   }
 }
+
+.search-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.search-snippet { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-snippet mark { background: rgba(245,158,11,0.24); color: #fde68a; border-radius: 3px; padding: 0 1px; }
+.status-version { border: 1px solid var(--border); background: rgba(15, 25, 43, 0.72); color: var(--muted); border-radius: 999px; padding: 2px 8px; font-family: var(--mono); font-size: 9px; cursor: pointer; }
+.status-version:hover { color: #dbe6f5; border-color: var(--border-strong); }
+.status-version.version-mismatch { color: #fca5a5; border-color: rgba(248,113,113,0.55); background: rgba(248,113,113,0.12); }

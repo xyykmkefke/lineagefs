@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use crossbeam_channel::unbounded;
 use lineagefs_bridge::{start_bridge, BridgeConfig};
 use lineagefs_core::layout::LayoutConfig;
+use lineagefs_core::model::ArchiveBackup;
 use lineagefs_core::util::random_token;
 use lineagefs_daemon::engine::{diff_scan_paths, GraphEngine};
 use lineagefs_daemon::scanner::scan_roots;
@@ -112,6 +113,12 @@ struct DoctorArgs {
     web_dist: Option<PathBuf>,
     #[arg(long)]
     json: bool,
+    /// Run conservative archive self-heal (dry-run unless --apply is also set).
+    #[arg(long)]
+    fix: bool,
+    /// Apply the archive self-heal actions; requires --fix (or implies it).
+    #[arg(long)]
+    apply: bool,
 }
 
 #[derive(Parser)]
@@ -126,6 +133,15 @@ struct CompactArgs {
 struct AuditArgs {
     #[arg(long)]
     db: PathBuf,
+    /// Verify an exported archive backup JSON against the DB and filesystem.
+    #[arg(long)]
+    verify_backup: Option<PathBuf>,
+    /// Dry-run importing missing archive transactions from a backup JSON (use --apply to write).
+    #[arg(long)]
+    restore_backup: Option<PathBuf>,
+    /// With --restore-backup: actually insert missing transaction metadata.
+    #[arg(long)]
+    apply: bool,
 }
 
 #[tokio::main]
@@ -341,6 +357,19 @@ fn run_compact(args: CompactArgs) -> Result<()> {
 
 fn run_audit(args: AuditArgs) -> Result<()> {
     let store = Store::open(&args.db)?;
+    if let Some(path) = args.verify_backup.as_ref().or(args.restore_backup.as_ref()) {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| anyhow::anyhow!("failed to read archive backup {}: {e}", path.display()))?;
+        let backup: ArchiveBackup = serde_json::from_str(&raw)
+            .map_err(|e| anyhow::anyhow!("invalid archive backup JSON {}: {e}", path.display()))?;
+        let apply = args.restore_backup.is_some() && args.apply;
+        let report = store.sync_archive_backup(&backup, apply)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if !report.ok {
+            anyhow::bail!("archive backup verification failed with {} issue(s)", report.issues.len());
+        }
+        return Ok(());
+    }
     let audit = store.audit_archive()?;
     println!("{}", serde_json::to_string_pretty(&audit)?);
     Ok(())
@@ -355,6 +384,8 @@ fn run_doctor(args: DoctorArgs) -> Result<()> {
     let mut integrity: Vec<String> = Vec::new();
     let mut stats = serde_json::Value::Null;
     let mut archive = serde_json::Value::Null;
+    let mut repair = serde_json::Value::Null;
+    let mut repair_actions: Vec<(String, String, Option<String>)> = Vec::new();
     if !db_exists {
         errors.push(format!("database not found: {}", args.db.display()));
     } else {
@@ -367,7 +398,22 @@ fn run_doctor(args: DoctorArgs) -> Result<()> {
         let store_stats = store.stats()?;
         db_bytes = store_stats.db_bytes;
         stats = serde_json::to_value(&store_stats)?;
-        let audit = store.audit_archive()?;
+        let mut audit = store.audit_archive()?;
+        if args.fix || args.apply {
+            let report = store.repair_archive(!args.apply)?;
+            if !report.ok {
+                warnings.push(format!("archive repair has {} unfixable issue(s)", report.unfixable.len()));
+            }
+            repair_actions = report
+                .actions
+                .iter()
+                .map(|a| (a.kind.clone(), a.path.clone(), a.target_path.clone()))
+                .collect();
+            repair = serde_json::to_value(&report)?;
+            if args.apply {
+                audit = store.audit_archive()?;
+            }
+        }
         if !audit.ok {
             warnings.push(format!("archive audit found {} issue(s)", audit.issues.len()));
         }
@@ -430,6 +476,7 @@ fn run_doctor(args: DoctorArgs) -> Result<()> {
         },
         "stats": stats,
         "archive": archive,
+        "repair": repair,
         "roots": roots_report,
         "web_dist": web_report,
         "warnings": warnings,
@@ -452,6 +499,15 @@ fn run_doctor(args: DoctorArgs) -> Result<()> {
         }
         if let Some(archive) = report.get("archive").filter(|v| !v.is_null()) {
             println!("archive: {archive}");
+        }
+        if let Some(repair) = report.get("repair").filter(|v| !v.is_null()) {
+            println!("repair: {repair}");
+            for (kind, path, target) in &repair_actions {
+                match target {
+                    Some(target) => println!("  {kind}: {path} -> {target}"),
+                    None => println!("  {kind}: {path}"),
+                }
+            }
         }
         for warning in &warnings {
             println!("WARN: {warning}");

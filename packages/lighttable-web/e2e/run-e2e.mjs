@@ -50,6 +50,22 @@ assert('load-stacks', state.stacks > 0, `${state.stacks} stacks`);
 assert('renderer', state.backend === 'webgpu' || state.backend === 'canvas2d', `${state.backend} ${state.fps.toFixed(1)}fps vram=${state.vram}`);
 assert('fps', state.fps > minFps, `${state.fps.toFixed(1)}fps`);
 assert('vram-cap', state.vram <= 384 * 1024 * 1024, `${(state.vram / 1024 / 1024).toFixed(0)}MB`);
+const versionCheck = await page.evaluate(async () => {
+  const app = window.__lineagefs;
+  const before = { ...app.versionInfo };
+  const badge = document.querySelector('#status-version');
+  await app.checkVersion();
+  const after = { ...app.versionInfo };
+  return {
+    ui: before.ui,
+    daemon: before.daemon,
+    compatible: before.compatible,
+    afterCompatible: after.compatible,
+    badge: badge?.textContent || '',
+    title: badge?.getAttribute('title') || '',
+  };
+});
+assert('version-check', versionCheck.ui.length > 0 && versionCheck.ui === versionCheck.daemon && versionCheck.compatible && versionCheck.afterCompatible && versionCheck.badge === `v${versionCheck.ui}`, JSON.stringify(versionCheck));
 
 for (const kind of ['pdf', 'image', 'code', 'text', 'spreadsheet', 'presentation', 'document']) {
   const id = await page.evaluate((kind) => [...window.__lineagefs.files.values()].find((f) => f.kind === kind)?.id, kind);
@@ -111,6 +127,29 @@ assert('search-keyboard-active', activeIdx === 0, `active=${activeIdx}`);
 await page.keyboard.press('Enter');
 await page.waitForFunction(() => window.__lineagefs.selectedId != null && document.querySelector('#search-results')?.classList.contains('hidden'), null, { timeout: 10000, polling: 100 });
 assert('search-keyboard-enter', await page.evaluate(() => window.__lineagefs.selectedId != null && document.querySelector('#search-results')?.classList.contains('hidden')));
+
+const searchApi = await page.evaluate(async () => {
+  const r = await fetch('/api/search?q=photometry&limit=5');
+  const j = await r.json();
+  return { ok: r.ok, engine: j.engine, total: j.total, hits: j.hits?.length || 0, snippet: j.hits?.[0]?.snippet || '' };
+});
+assert('search-api-fts', searchApi.ok && searchApi.engine === 'fts5-unicode61' && searchApi.total >= 1 && searchApi.hits >= 1 && searchApi.snippet.toLowerCase().includes('photometry'), JSON.stringify(searchApi));
+
+await page.fill('#search-input', 'photometry');
+await page.waitForFunction(
+  () => document.querySelectorAll('.search-item').length > 0 && [...document.querySelectorAll('.search-snippet')].some((el) => (el.textContent || '').toLowerCase().includes('photometry')),
+  null,
+  { timeout: 15000, polling: 100 },
+);
+const contentSearch = await page.evaluate(() => ({
+  items: document.querySelectorAll('.search-item').length,
+  snippet: [...document.querySelectorAll('.search-snippet')].map((el) => el.textContent || '').find((t) => t.toLowerCase().includes('photometry')) || '',
+  count: document.querySelector('.search-count')?.textContent || '',
+}));
+assert('search-content-fts', contentSearch.items > 0 && contentSearch.snippet.toLowerCase().includes('photometry') && contentSearch.count.includes('FTS5'), JSON.stringify(contentSearch));
+await page.fill('#search-input', '');
+await page.evaluate(() => document.querySelector('#search-input')?.blur());
+await page.waitForTimeout(150);
 
 await page.keyboard.press('Shift+/');
 await page.waitForTimeout(220);

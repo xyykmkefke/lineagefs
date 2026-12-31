@@ -70,6 +70,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/meta", get(meta))
+        .route("/api/search", get(search))
         .route("/api/instances.bin", get(instances_bin))
         .route("/api/islands", get(islands))
         .route("/api/lineage/{id}", get(lineage))
@@ -316,6 +317,39 @@ async fn meta(
         "edge_count": edge_count,
         "stats": state.store.stats().unwrap_or_default()
     }))
+}
+
+async fn search(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let query = q.get("q").cloned().unwrap_or_default();
+    let group = q.get("group").cloned().unwrap_or_else(|| "all".to_string());
+    let limit = q
+        .get("limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(20)
+        .clamp(1, 50);
+    let kinds: Option<Vec<&str>> = match group.as_str() {
+        "document" => Some(vec!["document", "ebook"]),
+        "pdf" => Some(vec!["pdf"]),
+        "table" => Some(vec!["spreadsheet", "data"]),
+        "code" => Some(vec!["code"]),
+        "media" => Some(vec!["image", "audio", "video"]),
+        "other" => Some(vec!["presentation", "text", "archive", "other"]),
+        _ => None,
+    };
+    match state.store.search_files(&query, limit, kinds.as_deref()) {
+        Ok(mut res) => {
+            res.group = group;
+            Json(res).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": redact_error(&state, &e)})),
+        )
+            .into_response(),
+    }
 }
 
 async fn instances_bin(

@@ -3,14 +3,15 @@ use std::path::{Path, PathBuf};
 
 use lineagefs_core::embedding::{embedding_from_bytes, embedding_to_bytes, minhash_from_bytes, minhash_to_bytes};
 use lineagefs_core::model::{
-    ArchiveAudit, ArchiveAuditIssue, ArchiveMove, ArchivePreview, ArchivePreviewMove,
-    ArchiveTransaction, ClusterIsland, FileFeatures, FileId, FileKind, FileNode, IslandId,
-    LineageEdge, RelationType, RestorePreview, RestorePreviewMove, StackId, TopologyExport,
-    VersionStack,
+    ArchiveAudit, ArchiveAuditIssue, ArchiveBackup, ArchiveBackupReport, ArchiveMove, ArchivePreview,
+    ArchivePreviewMove, ArchiveRepairAction, ArchiveRepairReport, ArchiveTransaction, ClusterIsland,
+    FileFeatures, FileId, FileKind, FileNode, IslandId, LineageEdge, RelationType, RestorePreview,
+    RestorePreviewMove, SearchHit, SearchResponse, StackId, TopologyExport, VersionStack,
 };
 use lineagefs_core::util::now_ms;
 use parking_lot::Mutex;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Transaction};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -213,6 +214,343 @@ impl Store {
         })
     }
 
+    /// Conservative archive self-heal. Dry-run by default; apply performs only
+    /// reversible/safe repairs (metadata restore, restoring missing originals,
+    /// quarantining residual archived copies) and never deletes files.
+    pub fn repair_archive(&self, dry_run: bool) -> Result<ArchiveRepairReport> {
+        let transactions = self.list_archive_transactions()?;
+        let committed_archived: HashSet<String> = transactions
+            .iter()
+            .filter(|tx| tx.status == "committed")
+            .flat_map(|tx| tx.moves.iter().map(|m| m.archived_path.clone()))
+            .collect();
+        let committed_original: HashSet<String> = transactions
+            .iter()
+            .filter(|tx| tx.status == "committed")
+            .flat_map(|tx| tx.moves.iter().map(|m| m.original_path.clone()))
+            .collect();
+        let mut actions: Vec<ArchiveRepairAction> = Vec::new();
+        let mut unfixable: Vec<ArchiveAuditIssue> = Vec::new();
+        let mut mark_restored: Vec<u64> = Vec::new();
+        for tx in &transactions {
+            match tx.status.as_str() {
+                "committed" => {
+                    let all_restored_like = !tx.moves.is_empty()
+                        && tx.moves.iter().all(|m| {
+                            !Path::new(&m.archived_path).exists() && Path::new(&m.original_path).exists()
+                        });
+                    if all_restored_like {
+                        mark_restored.push(tx.id);
+                        actions.push(ArchiveRepairAction {
+                            transaction_id: tx.id,
+                            file_id: None,
+                            kind: "mark_restored".into(),
+                            path: tx.moves.first().map(|m| m.original_path.clone()).unwrap_or_default(),
+                            target_path: None,
+                            message: "archived files are absent and originals exist; mark transaction restored".into(),
+                        });
+                        continue;
+                    }
+                    for m in &tx.moves {
+                        let archived = Path::new(&m.archived_path);
+                        let original = Path::new(&m.original_path);
+                        if !archived.exists() {
+                            unfixable.push(ArchiveAuditIssue {
+                                transaction_id: tx.id,
+                                file_id: m.file_id,
+                                kind: "archived_missing".into(),
+                                path: m.archived_path.clone(),
+                                message: "committed transaction is missing its archived file".into(),
+                            });
+                        }
+                        if original.exists() {
+                            unfixable.push(ArchiveAuditIssue {
+                                transaction_id: tx.id,
+                                file_id: m.file_id,
+                                kind: "original_occupied".into(),
+                                path: m.original_path.clone(),
+                                message: "original path is occupied while transaction is still committed".into(),
+                            });
+                        }
+                    }
+                }
+                "restored" => {
+                    for m in &tx.moves {
+                        if committed_archived.contains(&m.archived_path) || committed_original.contains(&m.original_path) {
+                            continue;
+                        }
+                        let archived = Path::new(&m.archived_path);
+                        let original = Path::new(&m.original_path);
+                        match (archived.exists(), original.exists()) {
+                            (true, true) => {
+                                let quarantine = quarantine_target_path(archived, tx.id);
+                                actions.push(ArchiveRepairAction {
+                                    transaction_id: tx.id,
+                                    file_id: Some(m.file_id),
+                                    kind: "quarantine_residual".into(),
+                                    path: m.archived_path.clone(),
+                                    target_path: Some(quarantine.to_string_lossy().to_string()),
+                                    message: "restored transaction has an extra archived copy; move it to .lineage_archive/_residual".into(),
+                                });
+                            }
+                            (true, false) => {
+                                actions.push(ArchiveRepairAction {
+                                    transaction_id: tx.id,
+                                    file_id: Some(m.file_id),
+                                    kind: "restore_original".into(),
+                                    path: m.archived_path.clone(),
+                                    target_path: Some(m.original_path.clone()),
+                                    message: "restored transaction is missing its original; restore it from .lineage_archive".into(),
+                                });
+                            }
+                            (false, true) => {}
+                            (false, false) => unfixable.push(ArchiveAuditIssue {
+                                transaction_id: tx.id,
+                                file_id: m.file_id,
+                                kind: "restored_both_missing".into(),
+                                path: m.original_path.clone(),
+                                message: "restored transaction has neither original nor archived file".into(),
+                            }),
+                        }
+                    }
+                }
+                other => {
+                    for m in &tx.moves {
+                        unfixable.push(ArchiveAuditIssue {
+                            transaction_id: tx.id,
+                            file_id: m.file_id,
+                            kind: "unexpected_status".into(),
+                            path: m.original_path.clone(),
+                            message: format!("transaction has unexpected status: {other}"),
+                        });
+                    }
+                }
+            }
+        }
+        let mut applied = 0usize;
+        if !dry_run {
+            let mut conn = self.conn.lock();
+            let db_tx = conn.transaction()?;
+            for tx_id in &mark_restored {
+                if let Some(tx) = transactions.iter().find(|t| t.id == *tx_id) {
+                    for m in &tx.moves {
+                        db_tx.execute(
+                            "UPDATE files SET absolute_path=?2, archived=0 WHERE id=?1",
+                            params![m.file_id as i64, m.original_path],
+                        )?;
+                    }
+                }
+                db_tx.execute(
+                    "UPDATE archive_transactions SET status='restored', restored_at_ms=?2 WHERE id=?1",
+                    params![*tx_id as i64, now_ms()],
+                )?;
+                applied += 1;
+            }
+            db_tx.commit()?;
+            drop(conn);
+            for action in &actions {
+                if action.kind == "mark_restored" {
+                    continue;
+                }
+                match action.kind.as_str() {
+                    "quarantine_residual" => {
+                        let target = action.target_path.as_deref().unwrap_or_default();
+                        if let Some(parent) = Path::new(target).parent() {
+                            std::fs::create_dir_all(parent).map_err(|e| {
+                                StoreError::Invalid(format!("failed to create quarantine directory {}: {e}", parent.display()))
+                            })?;
+                        }
+                        std::fs::rename(&action.path, target).map_err(|e| {
+                            StoreError::Invalid(format!("failed to quarantine {} to {}: {e}", action.path, target))
+                        })?;
+                        applied += 1;
+                    }
+                    "restore_original" => {
+                        let target = action.target_path.as_deref().unwrap_or_default();
+                        if let Some(parent) = Path::new(target).parent() {
+                            std::fs::create_dir_all(parent).map_err(|e| {
+                                StoreError::Invalid(format!("failed to create restore directory {}: {e}", parent.display()))
+                            })?;
+                        }
+                        std::fs::rename(&action.path, target).map_err(|e| {
+                            StoreError::Invalid(format!("failed to restore {} to {}: {e}", action.path, target))
+                        })?;
+                        if let Some(fid) = action.file_id {
+                            let conn = self.conn.lock();
+                            conn.execute(
+                                "UPDATE files SET absolute_path=?2, archived=0 WHERE id=?1",
+                                params![fid as i64, target],
+                            )?;
+                        }
+                        applied += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(ArchiveRepairReport {
+            dry_run,
+            applied,
+            ok: unfixable.is_empty(),
+            actions,
+            unfixable,
+        })
+    }
+
+    /// Verify an exported archive audit backup and optionally import missing
+    /// transaction metadata (physical files are never moved by backup import).
+    pub fn sync_archive_backup(&self, backup: &ArchiveBackup, apply: bool) -> Result<ArchiveBackupReport> {
+        let mut issues: Vec<String> = Vec::new();
+        let mut structural_ok = true;
+        if backup.format != "lineagefs-archive-audit/v1" {
+            structural_ok = false;
+            issues.push(format!("unsupported archive backup format: {}", backup.format));
+        }
+        let mut seen_ids: HashSet<u64> = HashSet::new();
+        let mut total_moves = 0usize;
+        let mut missing_files = 0usize;
+        for tx in &backup.transactions {
+            if tx.id == 0 || !seen_ids.insert(tx.id) {
+                structural_ok = false;
+                issues.push(format!("invalid or duplicate transaction id {}", tx.id));
+            }
+            if !matches!(tx.status.as_str(), "committed" | "restored" | "pending" | "failed") {
+                structural_ok = false;
+                issues.push(format!("transaction {} has unexpected status {}", tx.id, tx.status));
+            }
+            if tx.moves.is_empty() {
+                structural_ok = false;
+                issues.push(format!("transaction {} has no moves", tx.id));
+            }
+            for m in &tx.moves {
+                total_moves += 1;
+                if m.file_id == 0 {
+                    structural_ok = false;
+                    issues.push(format!("transaction {} move has zero file_id", tx.id));
+                }
+                if m.original_path.trim().is_empty() || m.archived_path.trim().is_empty() {
+                    structural_ok = false;
+                    issues.push(format!("transaction {} move has empty path", tx.id));
+                }
+                let archived_exists = Path::new(&m.archived_path).exists();
+                let original_exists = Path::new(&m.original_path).exists();
+                let path_ok = match tx.status.as_str() {
+                    "committed" => archived_exists && !original_exists,
+                    "restored" => original_exists && !archived_exists,
+                    _ => true,
+                };
+                if !path_ok {
+                    missing_files += 1;
+                }
+            }
+        }
+        let existing = self.list_archive_transactions()?;
+        let existing_map: HashMap<u64, &ArchiveTransaction> = existing.iter().map(|t| (t.id, t)).collect();
+        let mut existing_count = 0usize;
+        let mut conflicting = 0usize;
+        let mut missing: Vec<&ArchiveTransaction> = Vec::new();
+        for tx in &backup.transactions {
+            if let Some(cur) = existing_map.get(&tx.id) {
+                let same_moves = cur.moves.len() == tx.moves.len()
+                    && cur.moves.iter().zip(tx.moves.iter()).all(|(a, b)| {
+                        a.file_id == b.file_id
+                            && a.original_path == b.original_path
+                            && a.archived_path == b.archived_path
+                    });
+                if cur.status != tx.status || !same_moves {
+                    conflicting += 1;
+                    issues.push(format!("transaction {} conflicts with existing database transaction", tx.id));
+                } else {
+                    existing_count += 1;
+                }
+            } else {
+                missing.push(tx);
+            }
+        }
+        let mut imported = 0usize;
+        if apply && structural_ok && conflicting == 0 {
+            let mut conn = self.conn.lock();
+            let db_tx = conn.transaction()?;
+            for tx in &missing {
+                db_tx.execute(
+                    "INSERT INTO archive_transactions(id, kind, status, created_at_ms, restored_at_ms, note) VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![
+                        tx.id as i64,
+                        tx.kind,
+                        tx.status,
+                        tx.created_at_ms,
+                        tx.restored_at_ms,
+                        tx.note
+                    ],
+                )?;
+                for m in &tx.moves {
+                    db_tx.execute(
+                        "INSERT INTO archive_moves(transaction_id, file_id, original_path, archived_path, moved_at_ms) VALUES(?1,?2,?3,?4,?5)",
+                        params![
+                            tx.id as i64,
+                            m.file_id as i64,
+                            m.original_path,
+                            m.archived_path,
+                            m.moved_at_ms
+                        ],
+                    )?;
+                }
+                imported += 1;
+            }
+            db_tx.commit()?;
+        }
+        Ok(ArchiveBackupReport {
+            format: backup.format.clone(),
+            dry_run: !apply,
+            total_transactions: backup.transactions.len(),
+            existing_transactions: existing_count,
+            missing_transactions: missing.len(),
+            conflicting_transactions: conflicting,
+            imported_transactions: imported,
+            total_moves,
+            missing_files,
+            ok: structural_ok && conflicting == 0,
+            issues,
+        })
+    }
+
+    pub fn search_files(&self, query: &str, limit: usize, kinds: Option<&[&str]>) -> Result<SearchResponse> {
+        let query = query.trim();
+        let limit = limit.clamp(1, 100);
+        if query.is_empty() {
+            return Ok(SearchResponse {
+                query: query.to_string(),
+                group: String::new(),
+                total: 0,
+                engine: "fts5-unicode61".into(),
+                hits: Vec::new(),
+            });
+        }
+        let conn = self.conn.lock();
+        let terms: Vec<&str> = query.split_whitespace().filter(|t| !t.is_empty()).collect();
+        let use_fts = !terms.is_empty() && terms.iter().all(|t| t.chars().count() >= 3);
+        let mut result: Option<(usize, Vec<SearchHit>, &'static str)> = None;
+        if use_fts {
+            if let Ok((total, hits)) = search_fts(&conn, query, &terms, limit, kinds) {
+                if total > 0 {
+                    result = Some((total, hits, "fts5-unicode61"));
+                }
+            }
+        }
+        if result.is_none() {
+            let (total, hits) = search_like(&conn, query, limit, kinds)?;
+            result = Some((total, hits, "like-fallback"));
+        }
+        let (total, hits, engine) = result.unwrap();
+        Ok(SearchResponse {
+            query: query.to_string(),
+            group: String::new(),
+            total,
+            engine: engine.to_string(),
+            hits,
+        })
+    }
+
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
         let conn = self.conn.lock();
         conn.execute(
@@ -287,6 +625,15 @@ impl Store {
             for (node, features) in items {
                 bind_file(&mut fstmt, node)?;
                 bind_feature(&mut featstmt, features)?;
+            }
+        }
+        for (node, _) in items {
+            tx.execute("DELETE FROM file_search WHERE rowid=?1", params![node.id as i64])?;
+        }
+        {
+            let mut sstmt = tx.prepare(FTS_INSERT_SQL)?;
+            for (node, features) in items {
+                bind_search(&mut sstmt, node, Some(features))?;
             }
         }
         tx.commit()?;
@@ -368,6 +715,7 @@ impl Store {
     pub fn delete_file(&self, id: FileId) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
+        tx.execute("DELETE FROM file_search WHERE rowid=?1", params![id as i64])?;
         tx.execute("DELETE FROM file_features WHERE file_id=?1", params![id as i64])?;
         tx.execute("DELETE FROM version_stack_members WHERE file_id=?1", params![id as i64])?;
         tx.execute(
@@ -648,6 +996,7 @@ impl Store {
         tx.execute("DELETE FROM lineage_edges", [])?;
         tx.execute("DELETE FROM version_stack_members", [])?;
         tx.execute("DELETE FROM version_stacks", [])?;
+        tx.execute("DELETE FROM file_search", [])?;
         tx.execute("DELETE FROM file_features", [])?;
         tx.execute("DELETE FROM files", [])?;
         tx.execute("DELETE FROM islands", [])?;
@@ -667,6 +1016,15 @@ impl Store {
             }
         }
         eprintln!("[store] features {} ms", t.elapsed().as_millis());
+        let t = std::time::Instant::now();
+        {
+            let feature_map: HashMap<FileId, &FileFeatures> = features.iter().map(|f| (f.file_id, f)).collect();
+            let mut sstmt = tx.prepare(FTS_INSERT_SQL)?;
+            for node in files {
+                bind_search(&mut sstmt, node, feature_map.get(&node.id).copied())?;
+            }
+        }
+        eprintln!("[store] search index {} ms", t.elapsed().as_millis());
         let t = std::time::Instant::now();
         replace_stacks_tx_fast(&tx, stacks)?;
         eprintln!("[store] stacks {} ms", t.elapsed().as_millis());
@@ -1339,16 +1697,32 @@ CREATE TABLE IF NOT EXISTS thumbnails (
     data BLOB NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
+CREATE VIRTUAL TABLE IF NOT EXISTS file_search USING fts5(
+    file_name,
+    uri,
+    extension,
+    keywords,
+    text_excerpt,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
 "#,
     )?;
+    rebuild_search_index_if_needed(conn)?;
     Ok(())
 }
 
 fn upsert_file_tx(tx: &Transaction<'_>, node: &FileNode, features: &FileFeatures) -> Result<()> {
-    let mut fstmt = tx.prepare(FILE_UPSERT_SQL)?;
-    bind_file(&mut fstmt, node)?;
-    let mut featstmt = tx.prepare(FEATURE_UPSERT_SQL)?;
-    bind_feature(&mut featstmt, features)?;
+    {
+        let mut fstmt = tx.prepare(FILE_UPSERT_SQL)?;
+        bind_file(&mut fstmt, node)?;
+    }
+    {
+        let mut featstmt = tx.prepare(FEATURE_UPSERT_SQL)?;
+        bind_feature(&mut featstmt, features)?;
+    }
+    tx.execute("DELETE FROM file_search WHERE rowid=?1", params![node.id as i64])?;
+    let mut sstmt = tx.prepare(FTS_INSERT_SQL)?;
+    bind_search(&mut sstmt, node, Some(features))?;
     Ok(())
 }
 
@@ -1373,6 +1747,66 @@ fn bind_file(stmt: &mut rusqlite::Statement<'_>, node: &FileNode) -> Result<()> 
         kind_to_str(node.kind),
         node.archived as i64
     ])?;
+    Ok(())
+}
+
+const FTS_EXCERPT_CHARS: usize = 16 * 1024;
+const FTS_INSERT_SQL: &str = "INSERT INTO file_search(rowid, file_name, uri, extension, keywords, text_excerpt) VALUES(?1,?2,?3,?4,?5,?6)";
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    s.chars().take(max_chars).collect()
+}
+
+fn bind_search(stmt: &mut rusqlite::Statement<'_>, node: &FileNode, features: Option<&FileFeatures>) -> Result<()> {
+    let keywords = features.map(|f| f.keywords.join(" ")).unwrap_or_default();
+    let excerpt = features.map(|f| truncate_chars(&f.text_excerpt, FTS_EXCERPT_CHARS)).unwrap_or_default();
+    stmt.execute(params![
+        node.id as i64,
+        node.file_name,
+        node.uri,
+        node.extension,
+        keywords,
+        excerpt
+    ])?;
+    Ok(())
+}
+
+fn rebuild_search_index_if_needed(conn: &Connection) -> Result<()> {
+    let files_count: i64 = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))?;
+    let fts_count: i64 = conn.query_row("SELECT COUNT(*) FROM file_search", [], |r| r.get(0))?;
+    if files_count == fts_count {
+        return Ok(());
+    }
+    conn.execute("DELETE FROM file_search", [])?;
+    let mut stmt = conn.prepare(
+        "SELECT f.id, f.file_name, f.uri, f.extension, COALESCE(ff.keywords,'[]'), COALESCE(ff.text_excerpt,'') FROM files f LEFT JOIN file_features ff ON ff.file_id=f.id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?,
+        ))
+    })?;
+    let mut insert = conn.prepare(FTS_INSERT_SQL)?;
+    for row in rows {
+        let (id, name, uri, ext, kws, text) = row?;
+        let keywords: Vec<String> = serde_json::from_str(&kws).unwrap_or_default();
+        insert.execute(params![
+            id,
+            name,
+            uri,
+            ext,
+            keywords.join(" "),
+            truncate_chars(&text, FTS_EXCERPT_CHARS)
+        ])?;
+    }
     Ok(())
 }
 
@@ -1565,6 +1999,213 @@ fn kind_from_str(s: &str) -> FileKind {
         "ebook" => FileKind::Ebook,
         _ => FileKind::Other,
     }
+}
+
+fn quarantine_target_path(archived: &Path, tx_id: u64) -> PathBuf {
+    let archive_root = archived
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| archived.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")));
+    let dir = archive_root.join("_residual").join(format!("tx{tx_id}"));
+    let name = archived.file_name().map(|s| s.to_os_string()).unwrap_or_else(|| "residual".into());
+    let base = dir.join(&name);
+    if !base.exists() {
+        return base;
+    }
+    let stem = archived.file_stem().and_then(|s| s.to_str()).unwrap_or("residual").to_string();
+    let ext = archived.extension().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    for n in 1..10_000u32 {
+        let candidate = dir.join(if ext.is_empty() {
+            format!("{stem}__{n}")
+        } else {
+            format!("{stem}__{n}.{ext}")
+        });
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    base
+}
+
+fn append_kind_filter(sql: &mut String, values: &mut Vec<Value>, kinds: Option<&[&str]>) -> usize {
+    if let Some(kinds) = kinds {
+        if !kinds.is_empty() {
+            sql.push_str(" AND f.kind IN (");
+            for (idx, kind) in kinds.iter().enumerate() {
+                if idx > 0 {
+                    sql.push(',');
+                }
+                let n = values.len() + 1;
+                sql.push_str(&format!("?{n}"));
+                values.push(Value::Text((*kind).to_string()));
+            }
+            sql.push(')');
+        }
+    }
+    values.len() + 1
+}
+
+fn search_hit_from_row(
+    row: &rusqlite::Row<'_>,
+    query: &str,
+    terms: &[&str],
+    score: f64,
+) -> rusqlite::Result<SearchHit> {
+    let file_id = row.get::<_, i64>(0)? as FileId;
+    let file_name: String = row.get(1)?;
+    let uri: String = row.get(2)?;
+    let extension: String = row.get(3)?;
+    let kind: String = row.get(4)?;
+    let kws_json: String = row.get(5)?;
+    let text_excerpt: String = row.get(6)?;
+    let keywords: Vec<String> = serde_json::from_str(&kws_json).unwrap_or_default();
+    let keywords_joined = keywords.join(" ");
+    let needles: Vec<String> = if terms.is_empty() {
+        vec![query.to_lowercase()]
+    } else {
+        terms.iter().map(|t| t.to_lowercase()).collect()
+    };
+    let has = |hay: &str| {
+        let low = hay.to_lowercase();
+        needles.iter().any(|n| low.contains(n))
+    };
+    let mut matched_fields = Vec::new();
+    if has(&file_name) {
+        matched_fields.push("file_name".to_string());
+    }
+    if has(&uri) {
+        matched_fields.push("uri".to_string());
+    }
+    if has(&extension) {
+        matched_fields.push("extension".to_string());
+    }
+    if has(&keywords_joined) {
+        matched_fields.push("keywords".to_string());
+    }
+    if has(&text_excerpt) {
+        matched_fields.push("content".to_string());
+    }
+    let snippet = build_snippet(&text_excerpt, &needles);
+    Ok(SearchHit {
+        file_id,
+        file_name,
+        uri,
+        extension,
+        kind,
+        score,
+        snippet,
+        matched_fields,
+    })
+}
+
+fn build_snippet(text: &str, needles: &[String]) -> String {
+    let normalized: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return String::new();
+    }
+    let lower = normalized.to_lowercase();
+    let Some((byte_idx, needle)) = needles
+        .iter()
+        .find_map(|n| lower.find(n).map(|idx| (idx, n)))
+    else {
+        return normalized.chars().take(140).collect();
+    };
+    let char_idx = lower[..byte_idx].chars().count();
+    let needle_chars = needle.chars().count();
+    let total_chars = normalized.chars().count();
+    let start = char_idx.saturating_sub(56);
+    let end = (char_idx + needle_chars + 80).min(total_chars);
+    let mut out: String = normalized.chars().skip(start).take(end - start).collect();
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    if end < total_chars {
+        out.push('…');
+    }
+    out
+}
+
+fn search_fts(
+    conn: &Connection,
+    query: &str,
+    terms: &[&str],
+    limit: usize,
+    kinds: Option<&[&str]>,
+) -> Result<(usize, Vec<SearchHit>)> {
+    let match_query = terms
+        .iter()
+        .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let base = " FROM file_search JOIN files f ON f.id=file_search.rowid LEFT JOIN file_features ff ON ff.file_id=f.id WHERE file_search MATCH ?1";
+    let mut count_sql = format!("SELECT COUNT(*){base}");
+    let mut count_values: Vec<Value> = vec![Value::Text(match_query.clone())];
+    append_kind_filter(&mut count_sql, &mut count_values, kinds);
+    let total: i64 = conn.query_row(&count_sql, params_from_iter(count_values.iter()), |r| r.get(0))?;
+    if total == 0 {
+        return Ok((0, Vec::new()));
+    }
+    let mut sql = format!(
+        "SELECT f.id, f.file_name, f.uri, f.extension, f.kind, COALESCE(ff.keywords,'[]'), COALESCE(ff.text_excerpt,''), bm25(file_search, 10.0, 3.0, 1.0, 5.0, 1.0){base}"
+    );
+    let mut values: Vec<Value> = vec![Value::Text(match_query)];
+    let limit_placeholder = append_kind_filter(&mut sql, &mut values, kinds);
+    sql.push_str(&format!(
+        " ORDER BY bm25(file_search, 10.0, 3.0, 1.0, 5.0, 1.0) LIMIT ?{limit_placeholder}"
+    ));
+    values.push(Value::Integer(limit as i64));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(values.iter()), |r| {
+        let rank: f64 = r.get(7)?;
+        search_hit_from_row(r, query, terms, -rank)
+    })?;
+    let mut hits = Vec::new();
+    for row in rows {
+        hits.push(row?);
+    }
+    Ok((total as usize, hits))
+}
+
+fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+fn search_like(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+    kinds: Option<&[&str]>,
+) -> Result<(usize, Vec<SearchHit>)> {
+    let pattern = format!("%{}%", escape_like(&query.to_lowercase()));
+    let base = " FROM files f LEFT JOIN file_features ff ON ff.file_id=f.id WHERE (lower(f.file_name) LIKE ?1 ESCAPE '\\' OR lower(f.uri) LIKE ?1 ESCAPE '\\' OR lower(f.extension) LIKE ?1 ESCAPE '\\' OR lower(COALESCE(ff.keywords,'')) LIKE ?1 ESCAPE '\\' OR lower(COALESCE(ff.text_excerpt,'')) LIKE ?1 ESCAPE '\\')";
+    let mut count_sql = format!("SELECT COUNT(*){base}");
+    let mut count_values: Vec<Value> = vec![Value::Text(pattern.clone())];
+    append_kind_filter(&mut count_sql, &mut count_values, kinds);
+    let total: i64 = conn.query_row(&count_sql, params_from_iter(count_values.iter()), |r| r.get(0))?;
+    if total == 0 {
+        return Ok((0, Vec::new()));
+    }
+    let mut sql = format!(
+        "SELECT f.id, f.file_name, f.uri, f.extension, f.kind, COALESCE(ff.keywords,'[]'), COALESCE(ff.text_excerpt,''){base}"
+    );
+    let mut values: Vec<Value> = vec![Value::Text(pattern)];
+    let limit_placeholder = append_kind_filter(&mut sql, &mut values, kinds);
+    sql.push_str(&format!(
+        " ORDER BY CASE WHEN lower(f.file_name) LIKE ?1 ESCAPE '\\' THEN 0 ELSE 1 END, f.id LIMIT ?{limit_placeholder}"
+    ));
+    values.push(Value::Integer(limit as i64));
+    let terms: Vec<&str> = query.split_whitespace().filter(|t| !t.is_empty()).collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(values.iter()), |r| {
+        let hit = search_hit_from_row(r, query, &terms, 0.0)?;
+        Ok(hit)
+    })?;
+    let mut hits = Vec::new();
+    for row in rows {
+        hits.push(row?);
+    }
+    Ok((total as usize, hits))
 }
 
 fn archive_target_path(archive_root: &Path, original: &Path, fid: FileId) -> PathBuf {
@@ -1802,5 +2443,233 @@ mod tests {
         let audit = store.audit_archive().unwrap();
         assert!(!audit.ok);
         assert!(audit.issues.iter().any(|i| i.kind == "original_occupied" && i.transaction_id == tx.id));
+    }
+
+    #[test]
+    fn archive_repair_dry_run_and_apply() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let p1 = root.join("report_v1.docx");
+        let p2 = root.join("report_v2.docx");
+        std::fs::write(&p1, b"v1").unwrap();
+        std::fs::write(&p2, b"v2").unwrap();
+        let mut f1 = make_test_node(1, "report_v1.docx", 1000, vec![1]);
+        let mut f2 = make_test_node(2, "report_v2.docx", 2000, vec![2]);
+        f1.absolute_path = p1.to_string_lossy().to_string();
+        f2.absolute_path = p2.to_string_lossy().to_string();
+        f1.version_stack_id = Some(1);
+        f2.version_stack_id = Some(1);
+        let store = Store::open(dir.path().join("lineagefs.db")).unwrap();
+        store
+            .replace_graph(
+                &[f1, f2],
+                &[FileFeatures { file_id: 1, ..Default::default() }, FileFeatures { file_id: 2, ..Default::default() }],
+                &[VersionStack { id: 1, member_file_ids: vec![1, 2], head_file_id: 2, stem_title: "report".into() }],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let tx = store.archive_old_versions(1).unwrap();
+        let archived = PathBuf::from(&tx.moves[0].archived_path);
+        // Simulate manual restore: original present, archived missing, tx still committed.
+        std::fs::write(&p1, b"v1").unwrap();
+        std::fs::remove_file(&archived).unwrap();
+        let dry = store.repair_archive(true).unwrap();
+        assert!(dry.dry_run);
+        assert!(dry.ok, "{:?}", dry.unfixable);
+        assert!(dry.actions.iter().any(|a| a.kind == "mark_restored"));
+        assert_eq!(dry.applied, 0);
+        assert!(store.list_archive_transactions().unwrap()[0].status == "committed");
+        let applied = store.repair_archive(false).unwrap();
+        assert!(!applied.dry_run);
+        assert!(applied.ok);
+        assert_eq!(applied.applied, 1);
+        assert!(store.audit_archive().unwrap().ok);
+        assert!(store.list_archive_transactions().unwrap()[0].status == "restored");
+
+        // Restored transaction with missing original but archived present -> restore_original.
+        let p3 = root.join("other_v1.docx");
+        let p4 = root.join("other_v2.docx");
+        std::fs::write(&p3, b"o1").unwrap();
+        std::fs::write(&p4, b"o2").unwrap();
+        let mut f3 = make_test_node(3, "other_v1.docx", 1000, vec![3]);
+        let mut f4 = make_test_node(4, "other_v2.docx", 2000, vec![4]);
+        f3.absolute_path = p3.to_string_lossy().to_string();
+        f4.absolute_path = p4.to_string_lossy().to_string();
+        f3.version_stack_id = Some(2);
+        f4.version_stack_id = Some(2);
+        store
+            .replace_graph(
+                &[f3, f4],
+                &[FileFeatures { file_id: 3, ..Default::default() }, FileFeatures { file_id: 4, ..Default::default() }],
+                &[VersionStack { id: 2, member_file_ids: vec![3, 4], head_file_id: 4, stem_title: "other".into() }],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let tx2 = store.archive_old_versions(2).unwrap();
+        let restored = store.restore_archive(tx2.id).unwrap();
+        assert_eq!(restored.status, "restored");
+        let arch2 = PathBuf::from(&tx2.moves[0].archived_path);
+        std::fs::rename(&p3, &arch2).unwrap();
+        let dry2 = store.repair_archive(true).unwrap();
+        assert!(dry2.actions.iter().any(|a| a.kind == "restore_original"));
+        let applied2 = store.repair_archive(false).unwrap();
+        assert!(applied2.ok, "{:?}", applied2.unfixable);
+        assert!(p3.exists());
+        assert!(!arch2.exists());
+        assert!(store.audit_archive().unwrap().ok);
+
+        // Restored transaction with an extra archived copy and original present -> quarantine.
+        std::fs::create_dir_all(arch2.parent().unwrap()).unwrap();
+        std::fs::write(&arch2, b"o1-residual").unwrap();
+        let dry3 = store.repair_archive(true).unwrap();
+        assert!(dry3.actions.iter().any(|a| a.kind == "quarantine_residual"));
+        let applied3 = store.repair_archive(false).unwrap();
+        assert!(applied3.ok, "{:?}", applied3.unfixable);
+        assert!(!arch2.exists());
+        let quarantined = applied3
+            .actions
+            .iter()
+            .find(|a| a.kind == "quarantine_residual")
+            .and_then(|a| a.target_path.clone())
+            .unwrap();
+        assert!(Path::new(&quarantined).exists());
+        assert!(quarantined.contains("_residual"));
+        assert!(store.audit_archive().unwrap().ok);
+    }
+
+    #[test]
+    fn archive_backup_verify_and_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let p1 = root.join("report_v1.docx");
+        let p2 = root.join("report_v2.docx");
+        std::fs::write(&p1, b"v1").unwrap();
+        std::fs::write(&p2, b"v2").unwrap();
+        let mut f1 = make_test_node(1, "report_v1.docx", 1000, vec![1]);
+        let mut f2 = make_test_node(2, "report_v2.docx", 2000, vec![2]);
+        f1.absolute_path = p1.to_string_lossy().to_string();
+        f2.absolute_path = p2.to_string_lossy().to_string();
+        f1.version_stack_id = Some(1);
+        f2.version_stack_id = Some(1);
+        let db_a = dir.path().join("a.db");
+        let db_b = dir.path().join("b.db");
+        let store_a = Store::open(&db_a).unwrap();
+        store_a
+            .replace_graph(
+                &[f1.clone(), f2.clone()],
+                &[FileFeatures { file_id: 1, ..Default::default() }, FileFeatures { file_id: 2, ..Default::default() }],
+                &[VersionStack { id: 1, member_file_ids: vec![1, 2], head_file_id: 2, stem_title: "report".into() }],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let tx = store_a.archive_old_versions(1).unwrap();
+        let backup = ArchiveBackup {
+            format: "lineagefs-archive-audit/v1".into(),
+            generated_at_ms: Some(now_ms()),
+            version: Some("test".into()),
+            transactions: store_a.list_archive_transactions().unwrap(),
+        };
+        let store_b = Store::open(&db_b).unwrap();
+        store_b
+            .replace_graph(
+                &[f1, f2],
+                &[FileFeatures { file_id: 1, ..Default::default() }, FileFeatures { file_id: 2, ..Default::default() }],
+                &[VersionStack { id: 1, member_file_ids: vec![1, 2], head_file_id: 2, stem_title: "report".into() }],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let dry = store_b.sync_archive_backup(&backup, false).unwrap();
+        assert!(dry.ok, "{:?}", dry.issues);
+        assert_eq!(dry.missing_transactions, 1);
+        assert_eq!(dry.imported_transactions, 0);
+        assert!(store_b.list_archive_transactions().unwrap().is_empty());
+        let applied = store_b.sync_archive_backup(&backup, true).unwrap();
+        assert!(applied.ok, "{:?}", applied.issues);
+        assert_eq!(applied.imported_transactions, 1);
+        let imported = store_b.list_archive_transactions().unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].id, tx.id);
+        assert_eq!(imported[0].status, "committed");
+        assert_eq!(imported[0].moves[0].archived_path, tx.moves[0].archived_path);
+        let again = store_b.sync_archive_backup(&backup, true).unwrap();
+        assert_eq!(again.existing_transactions, 1);
+        assert_eq!(again.missing_transactions, 0);
+        let mut bad = backup.clone();
+        bad.format = "nope/v0".into();
+        let report = store_b.sync_archive_backup(&bad, false).unwrap();
+        assert!(!report.ok);
+    }
+
+    #[test]
+    fn fts5_search_index_and_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut f1 = make_test_node(1, "budget_report.md", 100, vec![1]);
+        let mut f2 = make_test_node(2, "analysis.py", 200, vec![2]);
+        f1.island_id = 1;
+        f2.island_id = 1;
+        let feats = vec![
+            FileFeatures {
+                file_id: 1,
+                text_excerpt: "Quarterly budget forecast with photometry telescope notes".into(),
+                keywords: vec!["budget".into(), "forecast".into()],
+                ..Default::default()
+            },
+            FileFeatures {
+                file_id: 2,
+                text_excerpt: "import pandas as pd
+# photometry pipeline for telescope data".into(),
+                keywords: vec!["pandas".into()],
+                ..Default::default()
+            },
+        ];
+        let store = Store::open(dir.path().join("fts.db")).unwrap();
+        store
+            .replace_graph(
+                &[f1.clone(), f2.clone()],
+                &feats,
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let res = store.search_files("photometry", 10, None).unwrap();
+        assert_eq!(res.engine, "fts5-unicode61");
+        assert_eq!(res.total, 2);
+        assert!(res.hits.iter().any(|h| h.file_id == 1 && h.matched_fields.contains(&"content".to_string())));
+        let budget = store.search_files("budget", 10, None).unwrap();
+        assert_eq!(budget.total, 1);
+        assert_eq!(budget.hits[0].file_id, 1);
+        let table = store.search_files("photometry", 10, Some(&["code"])).unwrap();
+        assert_eq!(table.total, 1);
+        assert_eq!(table.hits[0].file_id, 2);
+        let short = store.search_files("pd", 10, None).unwrap();
+        assert_eq!(short.engine, "like-fallback");
+        assert!(short.total >= 1);
+        store
+            .upsert_file(
+                &f1,
+                &FileFeatures {
+                    file_id: 1,
+                    text_excerpt: "updated quantum content".into(),
+                    keywords: vec!["quantum".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let old = store.search_files("photometry", 10, None).unwrap();
+        assert_eq!(old.total, 1);
+        assert_eq!(old.hits[0].file_id, 2);
+        let new = store.search_files("quantum", 10, None).unwrap();
+        assert_eq!(new.total, 1);
+        assert_eq!(new.hits[0].file_id, 1);
+        store.delete_file(2).unwrap();
+        let after = store.search_files("photometry", 10, None).unwrap();
+        assert_eq!(after.total, 0);
     }
 }

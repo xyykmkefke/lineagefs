@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.11 — 2026-12-31
+
+### Added
+
+- 归档自愈：store 新增 `repair_archive(dry_run)`，CLI 新增 `doctor --fix`（默认 dry-run）与 `doctor --fix --apply`；保守修复范围包括：committed 事务归档文件缺失但原文件已在原位时标记 restored 并修正 files 表；restored 事务原文件缺失但归档文件存在时移回原路径；restored 事务原文件存在但残留归档副本时移入 `.lineage_archive/_residual/tx<id>/`（不删除文件）；其余冲突/双缺失列为 unfixable。
+- 归档备份校验与恢复演练：store 新增 `sync_archive_backup(backup, apply)`；CLI 新增 `audit --verify-backup <json>`、`audit --restore-backup <json>`（默认 dry-run）与 `--apply`；校验 `lineagefs-archive-audit/v1` 格式、事务/移动结构、与现有事务冲突、磁盘路径状态，并可仅导入缺失事务元数据（不移动物理文件）。
+- FTS5 全文检索：SQLite `file_search` FTS5 虚拟表（`unicode61 remove_diacritics 2`）索引文件名/URI/扩展名/关键词/文本摘要（前 16 KiB）；store 新增 `search_files(query, limit, kinds)`，支持 BM25 排序、字段匹配标记、内容摘要 snippet，短查询或子串/中文无 FTS 命中时回退 LIKE；索引在 `replace_graph`、`upsert_file(s)`、`delete_file` 与增量更新时同步，打开旧 DB 时自动回填。
+- daemon 新增 `GET /api/search?q=&group=all|document|pdf|table|code|media|other&limit=`（受 token 保护），返回 `engine`（`fts5-unicode61` / `like-fallback`）、`total`、`hits`。
+- Web 搜索接入 FTS5：输入即时本地结果 + 60ms 防抖服务端检索更新，结果项显示内容摘要片段与命中字段（文件名/关键词/内容等），筛选 chips 传给服务端按 kind 分组过滤，保留键盘导航/高亮/空结果提示。
+- 版本检查（纯本地，无云端调用）：Vite 构建注入 `__APP_VERSION__`；状态栏新增可点击 `v<version>` 版本徽章，加载时与 `GET /api/health.version` 比较，一致显示“版本一致”，不一致显示红色徽章并 Toast 警告；`window.__lineagefs.versionInfo` / `checkVersion()` 可供自动化检查；桌面壳启动时探测同目录 daemon 二进制的 `--version`，与桌面壳版本不一致时输出警告。
+- 发布加固：`validate_release.py` 新增压缩包一致性校验（portable zip 内 daemon/desktop/README 哈希与顶层一致、含 web dist 与 demo_data；`lighttable-web-dist.zip` 含 `dist/index.html`；`demo_data.zip` 非空）；修复 `package_release.py` 中便携 zip 在 README.txt 复制之前构建导致缺少 README 的缺陷；`desktop-smoke` CI 增加 daemon 健康版本与 workspace 版本一致性断言。
+
+### Changed
+
+- E2E 增至 **63 项**：新增 `version-check`、`search-api-fts`、`search-content-fts`；`search-filters` 断言 FTS5 引擎与摘要/匹配字段展示。
+- 版本号统一为 `1.1.11`（Cargo workspace/Tauri/npm package-lock/安装包名 `LineageFS_1.1.11_x64-setup.exe` / `LineageFS_1.1.11_x64_en-US.msi`）。
+
+### Tests
+
+- `cargo test -p lineagefs-store --lib`：7 项（新增 `archive_repair_dry_run_and_apply`、`archive_backup_verify_and_import`、`fts5_search_index_and_sync`，含 quarantine 残留归档副本断言）。
+- `cargo test -p lineagefs-daemon --lib --tests`：17 项（lib 1 + incremental 2 + cli 3 + server_api 11，新增 doctor --fix/备份 CLI 测试与 `/api/search` 分组测试）。
+- E2E：WebGPU 63/63、Canvas2D 63/63；a11y `TOTAL_VIOLATIONS=0` / `AX_TREE_FAILURES=0` / `MOTION_FAILURES=0`；发布产物复验 63/63。
+
 ## v1.1.10 — 2026-12-31
 
 ### Added
