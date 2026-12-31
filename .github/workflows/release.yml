@@ -29,28 +29,8 @@ jobs:
           name: lineagefs-linux-cli
           path: lineagefs-daemon-linux-x64.tar.gz
 
-  macos-cli:
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build macOS CLI bundle
-        shell: bash
-        run: |
-          cargo build --release -p lineagefs-daemon
-          mkdir -p stage/lineagefs-macos-x64
-          cp target/release/lineagefs-daemon stage/lineagefs-macos-x64/
-          cp scripts/release_README.txt stage/lineagefs-macos-x64/README.txt
-          cp LICENSE CHANGELOG.md stage/lineagefs-macos-x64/
-          tar -C stage -czf lineagefs-daemon-macos-x64.tar.gz lineagefs-macos-x64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lineagefs-macos-cli
-          path: lineagefs-daemon-macos-x64.tar.gz
-
   windows-release:
-    needs: [linux-cli, macos-cli]
+    needs: [linux-cli]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -151,4 +131,3 @@ jobs:
             dist-release/CHANGELOG.md
             dist-release/sbom.cdx.json
             dist-release/lineagefs-daemon-linux-x64.tar.gz
-            dist-release/lineagefs-daemon-macos-x64.tar.gz

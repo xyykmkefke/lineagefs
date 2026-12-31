@@ -131,7 +131,6 @@ def required_assets(version: str) -> list[str]:
         "CHANGELOG.md",
         "sbom.cdx.json",
         "lineagefs-daemon-linux-x64.tar.gz",
-        "lineagefs-daemon-macos-x64.tar.gz",
     ]
 
 

@@ -1,17 +1,17 @@
 # LineageFS 发布签名、SBOM 与本地更新说明
 
-本文件说明 v1.2.1 之后发布物的完整性校验、代码签名/公证的接入位置，以及零云端策略下的本地更新流程。
+本文件说明 v1.2.1 之后发布物的完整性校验、代码签名的接入位置，以及零云端策略下的本地更新流程。
 
 ## 已实现（每次发布自动执行）
 
 - `SHA256SUMS.txt`：覆盖全部发布资产（二进制、安装包、压缩包、SBOM、文档）；release workflow 在发布前执行 `sha256sum -c SHA256SUMS.txt` 与 `python scripts/validate_release.py --dir dist-release`。
 - `sbom.cdx.json`：`scripts/generate_sbom.py` 从 `Cargo.lock` 与 `packages/lighttable-web/package-lock.json` 生成 CycloneDX 1.5 组件清单；validator 校验格式、版本与组件非空。
-- 跨平台 CLI 包：`lineagefs-daemon-linux-x64.tar.gz`（ubuntu-latest 构建）与 `lineagefs-daemon-macos-x64.tar.gz`（macos-15-intel 构建）随 GitHub Release 发布；桌面 GUI 安装包目前仍为 Windows x86_64（NSIS/MSI/portable zip）。
+- CLI 包：`lineagefs-daemon-linux-x64.tar.gz`（ubuntu-latest 构建）随 GitHub Release 发布；桌面 GUI 安装包为 Windows x86_64（NSIS/MSI/portable zip）；macOS 不做适配，不再产出 macOS 资产。
 - 本地同步：`python scripts/sync_local_release.py --version <ver>` 下载资产、校验上游 SHA256SUMS、重扫 demo.db、重算本地 SHA256SUMS、运行 validator 并重启 47820；`--assets-dir` 可离线，`--no-restart` 跳过重启。
 
-## 代码签名 / 公证（需要外部凭据，仓库不包含证书）
+## 代码签名（需要外部凭据，仓库不包含证书）
 
-当前发布物**未签名**：Windows SmartScreen 可能提示未知发布者，macOS CLI 包未公证。接入步骤如下（需要团队自己的凭据，禁止把证书/密码写入仓库）：
+当前发布物**未签名**：Windows SmartScreen 可能提示未知发布者。接入步骤如下（需要团队自己的凭据，禁止把证书/密码写入仓库）：
 
 ### Windows Authenticode（NSIS/MSI/daemon/desktop）
 
@@ -41,9 +41,6 @@ Remove-Item $pfx -Force
 - Sigstore cosign（无密钥，依赖 OIDC）：`cosign sign-blob --bundle SHA256SUMS.txt.sigstore SHA256SUMS.txt`；验证：`cosign verify-blob --bundle SHA256SUMS.txt.sigstore SHA256SUMS.txt`。
 - 任选其一即可；当前仓库未配置签名密钥，因此 release 只提供 SHA256 与 SBOM。
 
-### macOS 公证
-
-macOS CLI 包当前未公证。若要分发公证版本：在 macOS runner 导入 Developer ID Application 证书，使用 `codesign --options runtime --timestamp --sign "Developer ID Application: ..."` 签名，再用 `xcrun notarytool submit --wait` + `xcrun stapler staple` 公证；需要 Apple Developer 账号（`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD` Secrets）。桌面 GUI 的 macOS 安装包还需要 Tauri 在 macOS 上打包与签名，当前未启用。
 
 ## 本地更新 / 版本一致性（零云端）
 

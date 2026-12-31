@@ -24,7 +24,7 @@
 | 版本 | v1.2.1（发布标签 `v1.2.1`；v1.1.2 起为标准 Runner 自动发布；Cargo/npm/Tauri 包版本统一为 `1.2.1`，安装包文件名 `LineageFS_1.2.1_x64-setup.exe` / `LineageFS_1.2.1_x64_en-US.msi`） |
 | 仓库位置 | 工作区子目录 `lineagefs/`（本文件所在目录即仓库根目录） |
 | 远端 | `origin` → `https://github.com/xyykmkefke/lineagefs.git`（private） |
-| 状态 | 公开仓库 + 标准 Runner 自动发布（含 Windows E2E/a11y/桌面壳冒烟 CI、macOS Intel CI）；CSP、全 `/api/*` token（health 除外，cookie/header/query）、错误脱敏、归档/还原 diff 预览、doctor/compact/audit CLI、归档自愈与备份恢复演练、FTS5 全文检索、归档审计导出、reduced-motion、无障碍、本地版本检查、500k/1M 压测、WebGPU/Canvas2D LOD、发布前校验与本地一键同步；E2E 67 项 |
+| 状态 | 公开仓库 + 标准 Runner 自动发布（含 Windows E2E/a11y/桌面壳冒烟 CI）；CSP、全 `/api/*` token（health 除外，cookie/header/query）、错误脱敏、归档/还原 diff 预览、doctor/compact/audit CLI、归档自愈与备份恢复演练、FTS5 全文检索、归档审计导出、reduced-motion、无障碍、本地版本检查、500k/1M 压测、WebGPU/Canvas2D LOD、发布前校验与本地一键同步；E2E 67 项 |
 | 交付形态 | Rust workspace + WebGPU 单页看片台 + Tauri v2 桌面壳；全部本地运行，无云端调用 |
 | 平台 | Windows x86_64（NSIS/MSI 安装包与便携 zip）；Rust/Web 代码可在 Linux CI 检查 |
 | 许可证 | MIT（见 `LICENSE`） |
@@ -58,11 +58,11 @@
 | `scripts/sync_local_release.py` | 本地一键同步：下载指定 release 资产 → 上游 SHA256SUMS 校验 → 解包 web dist/demo_data（保留时间戳）→ release daemon 重扫 demo.db → 同步文档 → 重算 SHA256SUMS → validate → 写入 `demo-roots.json` 并重启 47820 demo（启用 `--roots-config` 与 watcher；`--assets-dir` 可离线，`--no-restart` 可跳过重启） |
 | `scripts/check.sh` | 一键检查：`cargo check --workspace`、core/store/daemon/gpu/bridge 测试、accuracy 门、Web build，及 daemon 可达时运行 E2E（可用 `LINEAGEFS_SKIP_E2E=1` 跳过） |
 | `scripts/release_README.txt` | 发布包 README 模板，打包时复制为 `release/README.txt` |
-| `.github/workflows/` | `ci.yml`（Rust/Web/Tauri 检查与 daemon tests、Windows E2E/a11y/桌面壳冒烟含版本一致性断言、macOS core/store/daemon tests）、`bench-100k.yml`（手动 100k 基准）、`release.yml`（tag 触发版本/tag 一致性检查、Windows NSIS/MSI 构建、`sha256sum -c` + validate_release 校验并发布 GitHub Release） |
+| `.github/workflows/` | `ci.yml`（Rust/Web/Tauri 检查与 daemon tests、Windows E2E/a11y/桌面壳冒烟含版本一致性断言）、`bench-100k.yml`（手动 100k 基准）、`release.yml`（tag 触发版本/tag 一致性检查、Windows NSIS/MSI 构建、`sha256sum -c` + validate_release 校验并发布 GitHub Release） |
 
 ### 工作区发布物（仓库外）
 
-- `../release/`：`lineagefs-daemon.exe`（含拓扑导入、watcher 抑制、doctor/compact/audit、归档自愈/备份校验/完整归档备份包、FTS5 搜索与归档审计导出、运行时根目录管理）、`lineagefs-desktop.exe`、`LineageFS_1.2.1_x64-setup.exe`（NSIS）、`LineageFS_1.2.1_x64_en-US.msi`、`LineageFS-portable-win64.zip`、`lighttable-web-dist.zip`、`demo_data.zip`、`demo.db`（干净 120 文件 / 4 岛屿 / 24 栈 / 436 边）、`sbom.cdx.json`、`lineagefs-daemon-linux-x64.tar.gz`、`lineagefs-daemon-macos-x64.tar.gz`、`docs/`、`LICENSE`、`CHANGELOG.md`、`SHA256SUMS.txt`。
+- `../release/`：`lineagefs-daemon.exe`（含拓扑导入、watcher 抑制、doctor/compact/audit、归档自愈/备份校验/完整归档备份包、FTS5 搜索与归档审计导出、运行时根目录管理）、`lineagefs-desktop.exe`、`LineageFS_1.2.1_x64-setup.exe`（NSIS）、`LineageFS_1.2.1_x64_en-US.msi`、`LineageFS-portable-win64.zip`、`lighttable-web-dist.zip`、`demo_data.zip`、`demo.db`（干净 120 文件 / 4 岛屿 / 24 栈 / 436 边）、`sbom.cdx.json`、`lineagefs-daemon-linux-x64.tar.gz`、`docs/`、`LICENSE`、`CHANGELOG.md`、`SHA256SUMS.txt`。
 - `../screenshots/` 24 张：扫描、WebGPU 看片台、100k 真实/合成图、归档历史/详情/还原确认、搜索筛选、快捷键帮助、拓扑导入预览、Tauri 安装窗口、daemon 启动失败错误页、MSI 安装窗口等。
 - 顶层中文报告：交接全案、构建验收报告、复查评估、调研报告、15 小时自主工作计划、第二阶段计划/验收/补充验收报告、第三阶段计划/验收报告与人工无障碍验收清单；仓库内 `docs/` 保存副本。
 
@@ -166,7 +166,7 @@ python scripts/package_release.py
 | --- | --- |
 | Rust 单元/集成测试 | core 24 / store 7（含归档自愈 dry-run/apply/quarantine、备份校验导入、FTS5 索引同步与 LIKE 回退）/ gpu 4 / bridge 3 通过；daemon 测试 17 项通过（lib 1；incremental 2；cli 3：doctor/compact/audit、doctor --fix、audit --restore-backup；server_api 11：含 `/api/search` FTS5/分组测试）；`cargo check --workspace` 0 warning |
 | 版本栈准确率门 | `accuracy=1.0`，5/5 通过 |
-| 浏览器 E2E | `npm run e2e` 63/63 通过（WebGPU 与 `LINEAGEFS_FORCE_CANVAS2D=1` 强制 Canvas2D 回退均 63/63；同一 daemon 重复运行审计一致性通过）：加载、`version-check`、fps、VRAM、7 类 QuickLook、FTS5 `search-api-fts`/`search-content-fts`/筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档预览/焦点陷阱/键盘确认/焦点归还、归档审计 API/UI、归档详情/筛选/还原预览/确认还原、reduced-motion、WebGPU culling、无障碍/焦点归还、无 CSP 错误、无页面错误；CI `e2e` job 在 `windows-latest` 自动运行 a11y（strict）+ Canvas2D 回退 63 项（fps 下限 1）；`desktop-smoke` job 构建 debug 桌面壳并验证启动/关闭回收与版本一致性；`macos` job 在 `macos-15-intel` 通过 `cargo check --workspace` 与 core/store/daemon 测试 |
+| 浏览器 E2E | `npm run e2e` 67/67 通过（WebGPU 与 `LINEAGEFS_FORCE_CANVAS2D=1` 强制 Canvas2D 回退均 67/67；同一 daemon 重复运行审计一致性通过）：加载、`version-check`、fps、VRAM、7 类 QuickLook、FTS5 `search-api-fts`/`search-content-fts`/筛选/键盘、快捷键帮助、拓扑导出/导入预览、右键菜单、岛屿聚焦、归档预览/焦点陷阱/键盘确认/焦点归还、归档审计 API/UI、归档详情/筛选/还原预览/确认还原、reduced-motion、WebGPU culling、无障碍/焦点归还、无 CSP 错误、无页面错误；CI `e2e` job 在 `windows-latest` 自动运行 a11y（strict）+ Canvas2D 回退 67 项（fps 下限 1）；`desktop-smoke` job 构建 debug 桌面壳并验证启动/关闭回收与版本一致性 |
 | 100k 冷扫描 | 最佳 7.21 s（连续 7.2–7.6 s）：100,020 文件 / 19 岛屿 / 20,038 栈 / 393,167 边 / errors 0 |
 | 100k 浏览器视图 | 真实 100k 图 112 fps fit-all / 149 fps focused / 20 MB VRAM；合成 100k 图 135 fps / 20 MB；demo 165 fps / 20 MB |
 | 500k 合成视图（WebGPU） | v1.1.10 复测 fit-all 163.0 fps / mid-zoom 165.0 fps / focused 161.4 fps / min-zoom 156.1 fps（本机 debug daemon + headless Edge；v1.1.9 记录为 103.7 / 137.6 / 110.2 / 102.2 fps）；实例缓冲 24 MB，GPU 缓冲合计约 44 MB |
@@ -214,14 +214,14 @@ python scripts/package_release.py
 
 - 100k 冷扫描耗时受 Windows Defender 抖动影响；CI 基准在 Linux 运行，结果不可直接与 Windows 对照。
 - 看片台已完成 500k/1M WebGPU 合成压测、CPU 视口裁剪/亚像素保护与 <2.2px 卡片 1/4 采样 LOD；500k Canvas2D 回退经小卡片快速路径、<2px 采样点阵、内联投影/缓存渐变、密集 1/2+1/4 采样与 <12px 平均色 `fillRect` LOD 后，本机同机对照 mid-zoom 31.3 → 96.2 fps、min-zoom 46.6 fps。
-- 桌面壳无云端自动更新（零云端策略；状态栏版本徽章检测 UI/daemon/桌面壳版本不一致，本地更新使用 `scripts/sync_local_release.py`）；归档/还原 diff 预览、归档审计导出、doctor/compact/audit CLI、全 `/api/*` token、reduced-motion、拓扑导入 UI、归档自愈/备份恢复演练与完整归档备份包均已实现；桌面 GUI 安装包仍仅 Windows x86_64，Linux/macOS 发布 CLI daemon 包；代码签名/公证需要外部证书与 Apple 账号，接入步骤见 `docs/RELEASE_SIGNING.md`。
+- 桌面壳无云端自动更新（零云端策略；状态栏版本徽章检测 UI/daemon/桌面壳版本不一致，本地更新使用 `scripts/sync_local_release.py`）；归档/还原 diff 预览、归档审计导出、doctor/compact/audit CLI、全 `/api/*` token、reduced-motion、拓扑导入 UI、归档自愈/备份恢复演练与完整归档备份包均已实现；桌面 GUI 安装包与桌面适配仅 Windows x86_64，Linux 发布 CLI daemon 包；macOS 不做适配、不再产出 macOS 资产；代码签名需要外部证书，接入步骤见 `docs/RELEASE_SIGNING.md`。
 - 安全残余：除 `/api/health` 外全部 `/api/*` 已要求本地 token（header/cookie/query），`/api/health` 仍允许匿名读取并下发 HttpOnly cookie，用于页面首次鉴权；仅回环绑定 + Host/Origin 守卫；store 错误中的挂载根路径已脱敏为 `<root>`；Tauri `security.csp` 已收紧为与页面 meta CSP 一致；发布二进制仍可能包含依赖注册表路径（如 CI runner 的 `.cargo\registry`），校验脚本放行依赖缓存路径并拒绝工作区/开发者本地路径；人工屏幕阅读器实测与完整 WCAG 逐项人工审查仍待做（本项目当前以视觉操作为主，人工听测为可选项）。
 - FTS5 检索索引文本摘要前 64 KiB；trigram 表支持子串/中文检索，短查询或仍无 FTS 命中时回退 LIKE 扫描；双 FTS 表为 contentless 存储（`content='' / contentless_delete=1`），旧 DB 首次打开会自动迁移、重建并 compact；真实语料（4202 文件）DB 约 147 MB → 97 MB（-33.9%）。
 - 自动 compact：`Store::maybe_compact()` 在空闲页 ≥256 且占比 ≥5% 或 WAL ≥8 MiB 时执行 `wal_checkpoint(TRUNCATE) + VACUUM`，在扫描/根目录变更/rescan/reload/watcher 增量/启动 diff 后检查。
 - 版本检查为纯本地（UI 构建版本 vs daemon `/api/health.version` vs 桌面壳注入的 `desktop_version`），不访问云端更新服务；桌面壳从 `%APPDATA%\ai.lineagefs.desktop\roots.json` 读取索引根目录，首次启动由 Web UI 引导选择真实文件夹或演示数据；若 47820 已被 demo/其他 daemon 占用，桌面壳会在邻近空闲端口启动自己的 daemon 并导航窗口，不再误连 demo daemon。
 - 无障碍已补 ARIA/焦点陷阱/焦点可见样式，axe-core WCAG 2A/2AA 自动审计 0 violations、AX tree 断言 0 failures；人工屏幕阅读器听测与完整 WCAG 逐项人工审查仍待做，清单见 `LineageFS-人工无障碍验收清单.md`。
 - CI 在 Linux 上对 Tauri 做 `cargo check`（使用占位资源），Windows 上通过 `desktop-smoke` 构建 debug 桌面壳并验证启动/关闭回收；Windows 安装包由 tag 触发的 release workflow 构建，并在发布前执行 `sha256sum -c` 与 `validate_release.py`。
-- 发布二进制与安装包位于工作区 `../release/`，不随源码仓库提交；发布资产含 CycloneDX SBOM、Linux/macOS CLI 包与 Windows GUI 安装包；签名/公证未配置（需要外部凭据）。
+- 发布二进制与安装包位于工作区 `../release/`，不随源码仓库提交；发布资产含 CycloneDX SBOM、Linux CLI 包与 Windows GUI 安装包；macOS 不做适配；Windows 代码签名未配置（需要外部凭据）。
 
 ## 迭代记录
 

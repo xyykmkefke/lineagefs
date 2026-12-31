@@ -16,7 +16,6 @@ Contents
 - CHANGELOG.md              v1.2.1 changelog
 - sbom.cdx.json             CycloneDX 1.5 SBOM (Cargo + npm dependency inventory)
 - lineagefs-daemon-linux-x64.tar.gz   Linux x86_64 CLI bundle (daemon + README/LICENSE/CHANGELOG; build from source for GUI)
-- lineagefs-daemon-macos-x64.tar.gz   macOS x86_64 CLI bundle (daemon + README/LICENSE/CHANGELOG; build from source for GUI)
 - docs/                     Chinese reports (including second/third-phase plans and acceptance reports)
 
 Quick start
@@ -46,7 +45,7 @@ v1.2.0 highlights
 - Dirty corpus / watcher soak (`scripts/soak_test.py`): corrupt containers, unicode/spaced/deep paths, duplicates, empty files, 64 KiB tail marker, ignored dirs, dynamic multi-root and watcher create/modify/delete cycles, rescan and doctor; runs in CI.
 - FTS5 upgrades: 64 KiB text excerpt indexing and a trigram FTS5 table for substring/CJK matches (`fts5-trigram`), with automatic backfill for old databases and sync on scan/incremental/delete.
 - Archive backup bundles: `audit --export-bundle <zip> --root <root>`, `--verify-bundle <zip>`, `--restore-bundle <zip> --root <root> [--apply]` back up archived bytes + manifest (size/sha256) and restore missing files/metadata with dry-run by default.
-- Release hardening: CycloneDX 1.5 SBOM (`sbom.cdx.json`) included and validated; Linux/macOS CLI daemon tar.gz bundles built by release workflow; UI/daemon/desktop version badge check; release signing/notarization steps documented in `docs/RELEASE_SIGNING.md` (certificates/Apple account are external credentials and not included).
+- Release hardening: CycloneDX 1.5 SBOM (`sbom.cdx.json`) included and validated; Linux CLI daemon tar.gz bundle built by release workflow; UI/daemon/desktop version badge check; Windows signing steps documented in `docs/RELEASE_SIGNING.md` (certificates are external credentials and not included).
 - Tests: E2E 67/67 WebGPU and forced Canvas2D; a11y includes roots and organize dialogs; store 9 / daemon 19 / core 24 / gpu 4 / bridge 3.
 
 v1.1.12 highlights (retained)
@@ -71,7 +70,7 @@ v1.1.10 highlights (retained)
 - Security: every `/api/*` endpoint except `/api/health` now requires the local token (constant-time compare) via `X-LineageFS-Token` header, `lineagefs_token` cookie, or `?token=` query; `/api/health` sets an `HttpOnly; SameSite=Strict` cookie so the web UI's GET/thumbnail/raw requests authenticate automatically. WebSocket still requires `?token=`.
 - Accessibility: archive preview dialog focus trap/focus restore (returns to the triggering archive button or archive-history fallback), Enter confirms / Esc cancels, aria-live polite preview body and archive count/search results; `prefers-reduced-motion: reduce` disables CSS animation/transition motion and makes Camera.animateTo/update snap instantly; automated axe-core + AX tree + reduced-motion checks pass (0 violations / 0 AX failures / 0 motion failures).
 - Performance: Canvas2D tiny cards (<12px) use a cached average-color LOD via fillRect instead of per-card atlas drawImage; 500k Canvas2D mid-zoom 31.3 -> 96.2 fps, fit 45.0 / focused 150.8 / min-zoom 46.6 fps; WebGPU 500k 156–165 fps and 1M 144–165 fps with no page errors.
-- CI/release hardening: release workflow resolves workspace version, rejects tag/version mismatch, runs `sha256sum -c` and `scripts/validate_release.py` (version alignment across Cargo/Tauri/npm/docs, required asset names, SHA256 completeness, daemon --version, daemon doctor on demo.db, binary/archive local-path leak scan) before upload/publish; macOS CI now also runs daemon lib/CLI/API tests; `scripts/sync_local_release.py` downloads, verifies, syncs, rescans demo.db, regenerates checksums, validates and restarts the local 47820 demo daemon; `scripts/package_release.py` derives version/installer names from Cargo.toml.
+- CI/release hardening: release workflow resolves workspace version, rejects tag/version mismatch, runs `sha256sum -c` and `scripts/validate_release.py` (version alignment across Cargo/Tauri/npm/docs, required asset names, SHA256 completeness, daemon --version, daemon doctor on demo.db, binary/archive local-path leak scan) before upload/publish; `scripts/sync_local_release.py` downloads, verifies, syncs, rescans demo.db, regenerates checksums, validates and restarts the local 47820 demo daemon; `scripts/package_release.py` derives version/installer names from Cargo.toml.
 - Tests: E2E 60/60 in WebGPU and forced Canvas2D (archive audit API/UI, archive preview a11y/keyboard/restore, reduced motion, WebGPU culling, CSP/page errors); store 4 / core 24 / gpu 4 / bridge 3 / daemon 15 (lib 1 + incremental 2 + cli 2 + server_api 10); a11y 6 surfaces with TOTAL_VIOLATIONS=0, AX_TREE_FAILURES=0, MOTION_FAILURES=0.
 
 v1.1.9 highlights (retained)
@@ -86,6 +85,7 @@ v1.1.9 highlights (retained)
 Notes
 -----
 - Loopback only (127.0.0.1); no cloud calls.
+- macOS is not adapted or packaged; Windows desktop + Linux CLI are the supported targets.
 - Scanning/watching/preview never modifies original files.
 - Archive is explicit: old versions move to .lineage_archive/ with a rollback transaction log.
 - API auth: all /api/* except /api/health require X-LineageFS-Token header, lineagefs_token cookie (set by /api/health; HttpOnly; SameSite=Strict), or ?token= query; missing/wrong token returns 401. Static assets and /api/health are reachable without a token.

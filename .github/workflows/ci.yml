@@ -67,19 +67,6 @@ jobs:
         working-directory: packages/shell-desktop/src-tauri
         run: cargo check
 
-  macos:
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Check workspace
-        run: cargo check --workspace
-      - name: Core and store tests
-        run: cargo test -p lineagefs-core -p lineagefs-store --lib
-      - name: Daemon library, CLI and API tests
-        run: cargo test -p lineagefs-daemon --lib --tests
-
   e2e:
     runs-on: windows-latest
     defaults:

@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## Unreleased
+
+### Changed
+
+- **工程收尾：移除 macOS 适配**：按明确范围决定 macOS 不做适配；移除 `ci.yml` 的 `macos` job、`release.yml` 的 `macos-cli` job 与 `lineagefs-daemon-macos-x64.tar.gz` 上传、validator 的 macOS 资产要求，以及 release README/签名文档中的 macOS CLI 与公证说明。后续发布只包含 Windows 桌面安装包/portable zip 与 Linux CLI daemon 包；已发布的 v1.2.1 历史资产保留不动。
+
 ## v1.2.1 — 2026-12-31
 
 ### Changed
