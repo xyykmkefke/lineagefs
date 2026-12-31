@@ -5,7 +5,8 @@ use lineagefs_core::embedding::{embedding_from_bytes, embedding_to_bytes, minhas
 use lineagefs_core::model::{
     ArchiveAudit, ArchiveAuditIssue, ArchiveBackup, ArchiveBackupReport, ArchiveMove, ArchivePreview,
     ArchivePreviewMove, ArchiveRepairAction, ArchiveRepairReport, ArchiveTransaction, ClusterIsland,
-    FileFeatures, FileId, FileKind, FileNode, IslandId, LineageEdge, RelationType, RestorePreview,
+    FileFeatures, FileId, FileKind, FileNode, IslandId, LineageEdge, OrganizeArchiveCandidate,
+    OrganizeDuplicateGroup, OrganizeNamingSuggestion, OrganizeReport, RelationType, RestorePreview,
     RestorePreviewMove, SearchHit, SearchResponse, StackId, TopologyExport, VersionStack,
 };
 use lineagefs_core::util::now_ms;
@@ -537,6 +538,13 @@ impl Store {
                 }
             }
         }
+        if result.is_none() && use_fts {
+            if let Ok((total, hits)) = search_fts_table(&conn, "file_search_tri", query, &terms, limit, kinds) {
+                if total > 0 {
+                    result = Some((total, hits, "fts5-trigram"));
+                }
+            }
+        }
         if result.is_none() {
             let (total, hits) = search_like(&conn, query, limit, kinds)?;
             result = Some((total, hits, "like-fallback"));
@@ -629,11 +637,14 @@ impl Store {
         }
         for (node, _) in items {
             tx.execute("DELETE FROM file_search WHERE rowid=?1", params![node.id as i64])?;
+            tx.execute("DELETE FROM file_search_tri WHERE rowid=?1", params![node.id as i64])?;
         }
         {
             let mut sstmt = tx.prepare(FTS_INSERT_SQL)?;
+            let mut tstmt = tx.prepare(FTS_TRI_INSERT_SQL)?;
             for (node, features) in items {
                 bind_search(&mut sstmt, node, Some(features))?;
+                bind_search(&mut tstmt, node, Some(features))?;
             }
         }
         tx.commit()?;
@@ -716,6 +727,7 @@ impl Store {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM file_search WHERE rowid=?1", params![id as i64])?;
+        tx.execute("DELETE FROM file_search_tri WHERE rowid=?1", params![id as i64])?;
         tx.execute("DELETE FROM file_features WHERE file_id=?1", params![id as i64])?;
         tx.execute("DELETE FROM version_stack_members WHERE file_id=?1", params![id as i64])?;
         tx.execute(
@@ -746,6 +758,182 @@ impl Store {
         let conn = self.conn.lock();
         conn.execute("UPDATE files SET island_id=?2 WHERE id=?1", params![id as i64, island_id as i64])?;
         Ok(())
+    }
+
+    pub fn detach_from_stack(&self, file_id: FileId) -> Result<VersionStack> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let stack_id: Option<i64> = tx
+            .query_row("SELECT version_stack_id FROM files WHERE id=?1", params![file_id as i64], |r| r.get(0))
+            .optional()?
+            .flatten();
+        let Some(sid) = stack_id else {
+            return Err(StoreError::Invalid(format!("file {file_id} is not in a version stack")));
+        };
+        let members: Vec<FileId> = {
+            let mut stmt = tx.prepare("SELECT file_id FROM version_stack_members WHERE stack_id=?1 ORDER BY ordinal")?;
+            let rows = stmt.query_map(params![sid], |r| Ok(r.get::<_, i64>(0)? as FileId))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        if members.len() <= 1 {
+            return Err(StoreError::Invalid("cannot detach the only member of a version stack".into()));
+        }
+        if !members.contains(&file_id) {
+            return Err(StoreError::Invalid(format!("file {file_id} is not a member of stack {sid}")));
+        }
+        let file_name: String = tx.query_row("SELECT file_name FROM files WHERE id=?1", params![file_id as i64], |r| r.get(0))?;
+        let stem = Path::new(&file_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&file_name)
+            .to_string();
+        let new_id: StackId = tx.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM version_stacks", [], |r| r.get::<_, i64>(0))? as u64;
+        let remaining: Vec<FileId> = members.into_iter().filter(|id| *id != file_id).collect();
+        tx.execute("DELETE FROM version_stack_members WHERE stack_id=?1", params![sid])?;
+        {
+            let mut stmt = tx.prepare("INSERT INTO version_stack_members(stack_id, file_id, ordinal) VALUES(?1,?2,?3)")?;
+            for (idx, member) in remaining.iter().enumerate() {
+                stmt.execute(params![sid, *member as i64, idx as i64])?;
+            }
+        }
+        let new_old_head = *remaining.last().unwrap_or(&file_id);
+        tx.execute("UPDATE version_stacks SET head_file_id=?2 WHERE id=?1", params![sid, new_old_head as i64])?;
+        tx.execute(
+            "INSERT INTO version_stacks(id, head_file_id, stem_title) VALUES(?1,?2,?3)",
+            params![new_id as i64, file_id as i64, stem],
+        )?;
+        tx.execute(
+            "INSERT INTO version_stack_members(stack_id, file_id, ordinal) VALUES(?1,?2,0)",
+            params![new_id as i64, file_id as i64],
+        )?;
+        tx.execute("UPDATE files SET version_stack_id=?2 WHERE id=?1", params![file_id as i64, new_id as i64])?;
+        for member in &remaining {
+            tx.execute(
+                "DELETE FROM lineage_edges WHERE relation_type='version_evolution' AND ((source_file_id=?1 AND target_file_id=?2) OR (source_file_id=?2 AND target_file_id=?1))",
+                params![file_id as i64, *member as i64],
+            )?;
+        }
+        tx.commit()?;
+        Ok(VersionStack {
+            id: new_id,
+            member_file_ids: vec![file_id],
+            head_file_id: file_id,
+            stem_title: stem,
+        })
+    }
+
+    pub fn organize_report(&self) -> Result<OrganizeReport> {
+        let conn = self.conn.lock();
+        let mut rows = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, file_name, blake3_hash, size_bytes FROM files WHERE archived=0 AND blake3_hash != '' ORDER BY blake3_hash, id",
+            )?;
+            let mapped = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as FileId,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)? as u64,
+                ))
+            })?;
+            for row in mapped {
+                rows.push(row?);
+            }
+        }
+        let mut duplicates: Vec<OrganizeDuplicateGroup> = Vec::new();
+        let mut idx = 0usize;
+        while idx < rows.len() {
+            let mut end = idx + 1;
+            while end < rows.len() && rows[end].2 == rows[idx].2 {
+                end += 1;
+            }
+            if end - idx > 1 {
+                let group = &rows[idx..end];
+                duplicates.push(OrganizeDuplicateGroup {
+                    blake3_hash: group[0].2.clone(),
+                    size_bytes: group[0].3,
+                    file_ids: group.iter().map(|r| r.0).collect(),
+                    file_names: group.iter().map(|r| r.1.clone()).collect(),
+                });
+            }
+            idx = end;
+        }
+        duplicates.sort_by(|a, b| (b.size_bytes * b.file_ids.len() as u64).cmp(&(a.size_bytes * a.file_ids.len() as u64)));
+        duplicates.truncate(50);
+
+        drop(conn);
+        let files: HashMap<FileId, FileNode> = self
+            .list_files()?
+            .into_iter()
+            .map(|f| (f.id, f))
+            .collect();
+        let mut archive_candidates = Vec::new();
+        for stack in self.list_stacks()? {
+            if stack.member_file_ids.len() < 2 {
+                continue;
+            }
+            let mut old_ids = Vec::new();
+            let mut old_names = Vec::new();
+            let mut total_bytes = 0u64;
+            for id in stack.member_file_ids.iter().filter(|id| **id != stack.head_file_id) {
+                if let Some(f) = files.get(id) {
+                    if f.archived {
+                        continue;
+                    }
+                    old_ids.push(*id);
+                    old_names.push(f.file_name.clone());
+                    total_bytes += f.size_bytes;
+                }
+            }
+            if !old_ids.is_empty() {
+                archive_candidates.push(OrganizeArchiveCandidate {
+                    stack_id: stack.id,
+                    stem_title: stack.stem_title,
+                    old_file_ids: old_ids,
+                    old_file_names: old_names,
+                    total_bytes,
+                });
+            }
+        }
+        archive_candidates.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+        archive_candidates.truncate(50);
+
+        let mut naming = Vec::new();
+        let mut sorted: Vec<&FileNode> = files.values().filter(|f| !f.archived).collect();
+        sorted.sort_by_key(|f| f.id);
+        for f in sorted {
+            let mut issue = String::new();
+            let mut suggested = f.file_name.clone();
+            if suggested != suggested.trim() || suggested.contains("  ") {
+                suggested = suggested.split_whitespace().collect::<Vec<_>>().join(" ");
+                issue = "多余空格".into();
+            }
+            if let Some((stem, ext)) = suggested.rsplit_once('.') {
+                if !stem.is_empty() && ext.chars().any(|c| c.is_ascii_uppercase()) {
+                    suggested = format!("{stem}.{}", ext.to_ascii_lowercase());
+                    if issue.is_empty() {
+                        issue = "扩展名大小写不统一".into();
+                    }
+                }
+            }
+            if suggested != f.file_name && !issue.is_empty() {
+                naming.push(OrganizeNamingSuggestion {
+                    file_id: f.id,
+                    file_name: f.file_name.clone(),
+                    issue,
+                    suggested_name: suggested,
+                });
+                if naming.len() >= 100 {
+                    break;
+                }
+            }
+        }
+        Ok(OrganizeReport {
+            duplicates,
+            archive_candidates,
+            naming,
+        })
     }
 
     pub fn update_file_stack(&self, id: FileId, stack_id: Option<StackId>) -> Result<()> {
@@ -997,6 +1185,7 @@ impl Store {
         tx.execute("DELETE FROM version_stack_members", [])?;
         tx.execute("DELETE FROM version_stacks", [])?;
         tx.execute("DELETE FROM file_search", [])?;
+        tx.execute("DELETE FROM file_search_tri", [])?;
         tx.execute("DELETE FROM file_features", [])?;
         tx.execute("DELETE FROM files", [])?;
         tx.execute("DELETE FROM islands", [])?;
@@ -1020,8 +1209,11 @@ impl Store {
         {
             let feature_map: HashMap<FileId, &FileFeatures> = features.iter().map(|f| (f.file_id, f)).collect();
             let mut sstmt = tx.prepare(FTS_INSERT_SQL)?;
+            let mut tstmt = tx.prepare(FTS_TRI_INSERT_SQL)?;
             for node in files {
-                bind_search(&mut sstmt, node, feature_map.get(&node.id).copied())?;
+                let feat = feature_map.get(&node.id).copied();
+                bind_search(&mut sstmt, node, feat)?;
+                bind_search(&mut tstmt, node, feat)?;
             }
         }
         eprintln!("[store] search index {} ms", t.elapsed().as_millis());
@@ -1705,6 +1897,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS file_search USING fts5(
     text_excerpt,
     tokenize = 'unicode61 remove_diacritics 2'
 );
+CREATE VIRTUAL TABLE IF NOT EXISTS file_search_tri USING fts5(
+    file_name,
+    uri,
+    extension,
+    keywords,
+    text_excerpt,
+    tokenize = 'trigram'
+);
 "#,
     )?;
     rebuild_search_index_if_needed(conn)?;
@@ -1721,8 +1921,11 @@ fn upsert_file_tx(tx: &Transaction<'_>, node: &FileNode, features: &FileFeatures
         bind_feature(&mut featstmt, features)?;
     }
     tx.execute("DELETE FROM file_search WHERE rowid=?1", params![node.id as i64])?;
+    tx.execute("DELETE FROM file_search_tri WHERE rowid=?1", params![node.id as i64])?;
     let mut sstmt = tx.prepare(FTS_INSERT_SQL)?;
     bind_search(&mut sstmt, node, Some(features))?;
+    let mut tstmt = tx.prepare(FTS_TRI_INSERT_SQL)?;
+    bind_search(&mut tstmt, node, Some(features))?;
     Ok(())
 }
 
@@ -1750,8 +1953,9 @@ fn bind_file(stmt: &mut rusqlite::Statement<'_>, node: &FileNode) -> Result<()> 
     Ok(())
 }
 
-const FTS_EXCERPT_CHARS: usize = 16 * 1024;
+const FTS_EXCERPT_CHARS: usize = 64 * 1024;
 const FTS_INSERT_SQL: &str = "INSERT INTO file_search(rowid, file_name, uri, extension, keywords, text_excerpt) VALUES(?1,?2,?3,?4,?5,?6)";
+const FTS_TRI_INSERT_SQL: &str = "INSERT INTO file_search_tri(rowid, file_name, uri, extension, keywords, text_excerpt) VALUES(?1,?2,?3,?4,?5,?6)";
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
@@ -1777,10 +1981,12 @@ fn bind_search(stmt: &mut rusqlite::Statement<'_>, node: &FileNode, features: Op
 fn rebuild_search_index_if_needed(conn: &Connection) -> Result<()> {
     let files_count: i64 = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))?;
     let fts_count: i64 = conn.query_row("SELECT COUNT(*) FROM file_search", [], |r| r.get(0))?;
-    if files_count == fts_count {
+    let tri_count: i64 = conn.query_row("SELECT COUNT(*) FROM file_search_tri", [], |r| r.get(0))?;
+    if files_count == fts_count && files_count == tri_count {
         return Ok(());
     }
     conn.execute("DELETE FROM file_search", [])?;
+    conn.execute("DELETE FROM file_search_tri", [])?;
     let mut stmt = conn.prepare(
         "SELECT f.id, f.file_name, f.uri, f.extension, COALESCE(ff.keywords,'[]'), COALESCE(ff.text_excerpt,'') FROM files f LEFT JOIN file_features ff ON ff.file_id=f.id",
     )?;
@@ -1795,17 +2001,14 @@ fn rebuild_search_index_if_needed(conn: &Connection) -> Result<()> {
         ))
     })?;
     let mut insert = conn.prepare(FTS_INSERT_SQL)?;
+    let mut tri_insert = conn.prepare(FTS_TRI_INSERT_SQL)?;
     for row in rows {
         let (id, name, uri, ext, kws, text) = row?;
         let keywords: Vec<String> = serde_json::from_str(&kws).unwrap_or_default();
-        insert.execute(params![
-            id,
-            name,
-            uri,
-            ext,
-            keywords.join(" "),
-            truncate_chars(&text, FTS_EXCERPT_CHARS)
-        ])?;
+        let excerpt = truncate_chars(&text, FTS_EXCERPT_CHARS);
+        let joined = keywords.join(" ");
+        insert.execute(params![id, name, uri, ext, joined, excerpt])?;
+        tri_insert.execute(params![id, name, uri, ext, keywords.join(" "), truncate_chars(&text, FTS_EXCERPT_CHARS)])?;
     }
     Ok(())
 }
@@ -2124,6 +2327,48 @@ fn build_snippet(text: &str, needles: &[String]) -> String {
         out.push('…');
     }
     out
+}
+
+fn search_fts_table(
+    conn: &Connection,
+    table: &str,
+    query: &str,
+    terms: &[&str],
+    limit: usize,
+    kinds: Option<&[&str]>,
+) -> Result<(usize, Vec<SearchHit>)> {
+    let match_query = terms
+        .iter()
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let base = format!(" FROM {table} JOIN files f ON f.id={table}.rowid LEFT JOIN file_features ff ON ff.file_id=f.id WHERE {table} MATCH ?1");
+    let mut count_sql = format!("SELECT COUNT(*){base}");
+    let mut count_values: Vec<Value> = vec![Value::Text(match_query.clone())];
+    append_kind_filter(&mut count_sql, &mut count_values, kinds);
+    let total: i64 = conn.query_row(&count_sql, params_from_iter(count_values.iter()), |r| r.get(0))?;
+    if total == 0 {
+        return Ok((0, Vec::new()));
+    }
+    let mut sql = format!(
+        "SELECT f.id, f.file_name, f.uri, f.extension, f.kind, COALESCE(ff.keywords,'[]'), COALESCE(ff.text_excerpt,''), bm25({table}, 10.0, 3.0, 1.0, 5.0, 1.0){base}"
+    );
+    let mut values: Vec<Value> = vec![Value::Text(match_query)];
+    let limit_placeholder = append_kind_filter(&mut sql, &mut values, kinds);
+    sql.push_str(&format!(
+        " ORDER BY bm25({table}, 10.0, 3.0, 1.0, 5.0, 1.0) LIMIT ?{limit_placeholder}"
+    ));
+    values.push(Value::Integer(limit as i64));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(values.iter()), |r| {
+        let rank: f64 = r.get(7)?;
+        search_hit_from_row(r, query, terms, -rank)
+    })?;
+    let mut hits = Vec::new();
+    for row in rows {
+        hits.push(row?);
+    }
+    Ok((total as usize, hits))
 }
 
 fn search_fts(
@@ -2671,5 +2916,82 @@ mod tests {
         store.delete_file(2).unwrap();
         let after = store.search_files("photometry", 10, None).unwrap();
         assert_eq!(after.total, 0);
+    }
+
+    #[test]
+    fn fts_trigram_and_tail_excerpt() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut f1 = make_test_node(1, "large.txt", 100, vec![1]);
+        f1.extension = "txt".into();
+        let mut tail = "filler words for a long text file ".repeat(1600);
+        tail.push_str(" unique_tail_marker_7d2a ");
+        let store = Store::open(dir.path().join("fts-tri.db")).unwrap();
+        store
+            .replace_graph(
+                &[f1.clone()],
+                &[FileFeatures { file_id: 1, text_excerpt: tail.clone(), keywords: vec!["photometry".into()], ..Default::default() }],
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let tail_hit = store.search_files("unique_tail_marker_7d2a", 10, None).unwrap();
+        assert!(tail_hit.total >= 1, "tail marker beyond 16KiB should be indexed");
+        let sub = store.search_files("ail_marker_7d2a", 10, None).unwrap();
+        assert_eq!(sub.engine, "fts5-trigram", "{:?}", sub);
+        assert!(sub.total >= 1);
+        let chinese = store.search_files("天文学", 10, None);
+        assert!(chinese.is_ok());
+        let store2 = Store::open(dir.path().join("fts-tri.db")).unwrap();
+        let sub2 = store2.search_files("ail_marker_7d2a", 10, None).unwrap();
+        assert_eq!(sub2.engine, "fts5-trigram");
+    }
+
+    #[test]
+    fn detach_from_stack_and_organize_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut f1 = make_test_node(1, "report  v1.md", 1000, vec![1]);
+        let mut f2 = make_test_node(2, "report_v2.MD", 2000, vec![1, 2]);
+        let mut f3 = make_test_node(3, "copy of report.md", 1000, vec![1]);
+        f1.extension = "md".into();
+        f2.extension = "MD".into();
+        f3.extension = "md".into();
+        f1.blake3_hash = "same-hash".into();
+        f3.blake3_hash = "same-hash".into();
+        f2.blake3_hash = "other-hash".into();
+        f1.version_stack_id = Some(1);
+        f2.version_stack_id = Some(1);
+        let store = Store::open(dir.path().join("org.db")).unwrap();
+        store
+            .replace_graph(
+                &[f1, f2, f3],
+                &[
+                    FileFeatures { file_id: 1, text_excerpt: "a".into(), ..Default::default() },
+                    FileFeatures { file_id: 2, text_excerpt: "b".into(), ..Default::default() },
+                    FileFeatures { file_id: 3, text_excerpt: "a".into(), ..Default::default() },
+                ],
+                &[VersionStack { id: 1, member_file_ids: vec![1, 2], head_file_id: 2, stem_title: "report".into() }],
+                &[LineageEdge { edge_id: 1, source_file_id: 1, target_file_id: 2, relation_type: RelationType::VersionEvolution, confidence: 0.99, evidence_detail: "stem".into() }],
+                &[],
+            )
+            .unwrap();
+        let report = store.organize_report().unwrap();
+        assert_eq!(report.duplicates.len(), 1);
+        assert_eq!(report.duplicates[0].file_ids, vec![1, 3]);
+        assert!(report.archive_candidates.iter().any(|c| c.stack_id == 1 && c.old_file_ids == vec![1]));
+        assert!(report.naming.iter().any(|n| n.file_id == 1));
+        assert!(report.naming.iter().any(|n| n.file_id == 2 && n.suggested_name.ends_with(".md")));
+
+        let new_stack = store.detach_from_stack(1).unwrap();
+        assert_eq!(new_stack.member_file_ids, vec![1]);
+        assert_eq!(new_stack.head_file_id, 1);
+        let stacks = store.list_stacks().unwrap();
+        let old = stacks.iter().find(|s| s.id == 1).unwrap();
+        assert_eq!(old.member_file_ids, vec![2]);
+        assert_eq!(old.head_file_id, 2);
+        assert!(store.get_file(1).unwrap().unwrap().version_stack_id == Some(new_stack.id));
+        let edges = store.edges_for_file(1).unwrap();
+        assert!(!edges.iter().any(|e| e.relation_type == RelationType::VersionEvolution));
+        assert!(store.detach_from_stack(1).is_err());
     }
 }

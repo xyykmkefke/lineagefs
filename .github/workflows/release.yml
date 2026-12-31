@@ -9,7 +9,48 @@ permissions:
   contents: write
 
 jobs:
+  linux-cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Linux CLI bundle
+        shell: bash
+        run: |
+          cargo build --release -p lineagefs-daemon
+          mkdir -p stage/lineagefs-linux-x64
+          cp target/release/lineagefs-daemon stage/lineagefs-linux-x64/
+          cp scripts/release_README.txt stage/lineagefs-linux-x64/README.txt
+          cp LICENSE CHANGELOG.md stage/lineagefs-linux-x64/
+          tar -C stage -czf lineagefs-daemon-linux-x64.tar.gz lineagefs-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lineagefs-linux-cli
+          path: lineagefs-daemon-linux-x64.tar.gz
+
+  macos-cli:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build macOS CLI bundle
+        shell: bash
+        run: |
+          cargo build --release -p lineagefs-daemon
+          mkdir -p stage/lineagefs-macos-x64
+          cp target/release/lineagefs-daemon stage/lineagefs-macos-x64/
+          cp scripts/release_README.txt stage/lineagefs-macos-x64/README.txt
+          cp LICENSE CHANGELOG.md stage/lineagefs-macos-x64/
+          tar -C stage -czf lineagefs-daemon-macos-x64.tar.gz lineagefs-macos-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lineagefs-macos-cli
+          path: lineagefs-daemon-macos-x64.tar.gz
+
   windows-release:
+    needs: [linux-cli, macos-cli]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,8 +103,17 @@ jobs:
           mkdir -p dist-release
           ./target/release/lineagefs-daemon.exe scan --root demo_data --db dist-release/demo.db --json
 
+      - name: Download cross-platform CLI artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: lineagefs-*-cli
+          path: extra-assets
+          merge-multiple: true
+
       - name: Assemble release directory
         shell: bash
+        env:
+          LINEAGEFS_EXTRA_ASSETS: ${{ github.workspace }}/extra-assets
         run: LINEAGEFS_RELEASE_DIR="$GITHUB_WORKSPACE/dist-release" python scripts/package_release.py
 
       - name: Validate release artifacts
@@ -99,3 +149,6 @@ jobs:
             dist-release/README.txt
             dist-release/LICENSE
             dist-release/CHANGELOG.md
+            dist-release/sbom.cdx.json
+            dist-release/lineagefs-daemon-linux-x64.tar.gz
+            dist-release/lineagefs-daemon-macos-x64.tar.gz

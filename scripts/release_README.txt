@@ -1,19 +1,22 @@
-LineageFS v1.1.12 release bundle
+LineageFS v1.2.0 release bundle
 ================================
 
 Contents
 --------
 - lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore / doctor [--fix] / compact / audit [--verify-backup/--restore-backup]; FTS5 search API; topology import API; watcher suppression)
-- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.12 UI)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.2.0 UI)
 - demo_data/                120-file, 4-island demo corpus
 - demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 436 edges; daemon can rescan)
 - lineagefs-desktop.exe     Tauri v2 desktop shell (release build)
-- LineageFS_1.1.12_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
-- LineageFS_1.1.12_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.2.0_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.2.0_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
 - LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
 - SHA256SUMS.txt            SHA-256 checksums
 - LICENSE                   MIT license
-- CHANGELOG.md              v1.1.12 changelog
+- CHANGELOG.md              v1.2.0 changelog
+- sbom.cdx.json             CycloneDX 1.5 SBOM (Cargo + npm dependency inventory)
+- lineagefs-daemon-linux-x64.tar.gz   Linux x86_64 CLI bundle (daemon + README/LICENSE/CHANGELOG; build from source for GUI)
+- lineagefs-daemon-macos-x64.tar.gz   macOS x86_64 CLI bundle (daemon + README/LICENSE/CHANGELOG; build from source for GUI)
 - docs/                     Chinese reports (including second/third-phase plans and acceptance reports)
 
 Quick start
@@ -26,9 +29,19 @@ Quick start
    lineagefs-desktop.exe
    The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
 
-v1.1.12 highlights
+v1.2.0 highlights
 ------------------
-- Fixed async FTS5 search races: closing the search panel (Enter/Escape/result click/outside click) now cancels the in-flight debounced server search and ignores late responses, so results no longer reopen after selection; search filter chips stay mounted while async results update only the list and count, so rapid filter clicks are never lost to a re-render; stabilizes the Canvas2D E2E job.
+- Desktop onboarding and multi-root management: first launch opens a welcome dialog to choose local folders (Windows native folder picker or absolute path input), add/remove multiple roots, load bundled demo data, persist roots to `%APPDATA%\ai.lineagefs.desktop\roots.json`, rescan/rebuild the graph and reconfigure the watcher; the top-bar "索引目录" dialog manages roots at any time.
+- Version-stack correction and organize suggestions: detach a file from a wrongly merged version stack (inspector button / `POST /api/stack/detach`), and open "整理建议" for duplicate-content groups, archivable old versions and naming suggestions (read-only advice; archive still goes through confirmation preview; physical files are never auto-renamed or moved).
+- Dirty corpus / watcher soak (`scripts/soak_test.py`): corrupt containers, unicode/spaced/deep paths, duplicates, empty files, 64 KiB tail marker, ignored dirs, dynamic multi-root and watcher create/modify/delete cycles, rescan and doctor; runs in CI.
+- FTS5 upgrades: 64 KiB text excerpt indexing and a trigram FTS5 table for substring/CJK matches (`fts5-trigram`), with automatic backfill for old databases and sync on scan/incremental/delete.
+- Archive backup bundles: `audit --export-bundle <zip> --root <root>`, `--verify-bundle <zip>`, `--restore-bundle <zip> --root <root> [--apply]` back up archived bytes + manifest (size/sha256) and restore missing files/metadata with dry-run by default.
+- Release hardening: CycloneDX 1.5 SBOM (`sbom.cdx.json`) included and validated; Linux/macOS CLI daemon tar.gz bundles built by release workflow; UI/daemon/desktop version badge check; release signing/notarization steps documented in `docs/RELEASE_SIGNING.md` (certificates/Apple account are external credentials and not included).
+- Tests: E2E 67/67 WebGPU and forced Canvas2D; a11y includes roots and organize dialogs; store 9 / daemon 19 / core 24 / gpu 4 / bridge 3.
+
+v1.1.12 highlights (retained)
+-----------------------------
+- Fixed async FTS5 search races: closing the search panel cancels in-flight debounced server search and ignores late responses; search filter chips stay mounted while async results update only the list and count.
 - All v1.1.11 features below are retained.
 
 v1.1.11 highlights (retained)
@@ -69,7 +82,7 @@ Notes
 - Browser 100k view (real 100,020-file graph, Edge WebGPU BC7 4096²): 2.65s load, 112fps fit-all, 149fps focused, 20MB VRAM.
 - Archive history: top-bar 归档历史 lists transactions, supports status filters, audit export/status, full detail, restore confirmation (with diff preview) and restore; /api/archive/history, /api/archive/preview, /api/restore/preview, /api/archive/audit, /api/archive/export.
 - Search: `/api/search?q=...&group=all|document|pdf|table|code|media|other&limit=20` uses FTS5 BM25 over name/URI/extension/keywords/text excerpt with LIKE fallback; UI shows snippets and matched fields.
-- Version check: click the `v1.1.12` status-bar badge to re-check UI vs daemon version; no network/cloud calls are made.
+- Version check: click the `v1.2.0` status-bar badge to re-check UI vs daemon version; no network/cloud calls are made.
 - Release validation: `python scripts/validate_release.py --dir release` checks version alignment, SHA256SUMS, daemon --version/doctor and local-path leaks; `python scripts/sync_local_release.py` syncs a published release into ../release and restarts 47820.
 - Release assets from v1.1.2 onward are built and published by GitHub Actions; old v1.0.0/v1.1.0/v1.1.1 assets with local build paths were removed (release history retained with note).
 - Still manual/deferred: human screen-reader walkthrough (see docs/LineageFS-人工无障碍验收清单.md) and full manual WCAG review; automated axe/AX/E2E checks pass.

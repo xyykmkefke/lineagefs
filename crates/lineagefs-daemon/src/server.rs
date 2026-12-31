@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +14,7 @@ use crossbeam_channel::{Receiver, Sender};
 use futures_util::{SinkExt, StreamExt};
 use lineagefs_bridge::{build_pdfdecomp_url, BridgeEvent};
 use lineagefs_core::container::parse_delimited_rows;
+use lineagefs_core::layout::LayoutConfig;
 use lineagefs_core::model::{
     ArchiveTransaction, ClusterIsland, FileId, FileMeta, FileNode, GpuCardInstance, IslandId, ScanStats,
     StackId, TopologyExport,
@@ -33,7 +34,8 @@ use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::engine::{diff_scan_paths, GraphEngine};
-use crate::watcher::WatchBatch;
+use crate::scanner::scan_roots;
+use crate::watcher::{PrunedWatcher, WatchBatch};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BridgeInfo {
@@ -53,7 +55,10 @@ pub enum IndexCommand {
 pub struct AppState {
     pub store: Arc<Store>,
     pub engine: Arc<RwLock<GraphEngine>>,
-    pub roots: Vec<PathBuf>,
+    pub roots: Arc<RwLock<Vec<PathBuf>>>,
+    pub roots_config: Option<PathBuf>,
+    pub demo_root: Option<PathBuf>,
+    pub watcher: Option<Arc<Mutex<Option<PrunedWatcher>>>>,
     pub ws_token: String,
     pub bridge: Arc<RwLock<Option<BridgeInfo>>>,
     pub events: broadcast::Sender<String>,
@@ -93,6 +98,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/move", post(move_file))
         .route("/api/move_island", post(move_island))
         .route("/api/rescan", post(rescan))
+        .route("/api/roots", get(get_roots).post(set_roots))
+        .route("/api/roots/pick", post(pick_root))
+        .route("/api/roots/demo", post(add_demo_root))
+        .route("/api/organize/suggestions", get(organize_suggestions))
+        .route("/api/stack/detach", post(detach_stack))
         .route("/api/open", post(open_file))
         .route("/api/pdfdecomp/{id}", get(pdfdecomp_url))
         .route("/ws", get(ws_handler))
@@ -245,7 +255,11 @@ fn redact_roots(roots: &[PathBuf], message: &str) -> String {
 }
 
 fn redact_error(state: &AppState, err: &impl std::fmt::Display) -> String {
-    redact_roots(&state.roots, &err.to_string())
+    redact_roots(&roots_snapshot(state), &err.to_string())
+}
+
+fn roots_snapshot(state: &AppState) -> Vec<PathBuf> {
+    state.roots.read().clone()
 }
 
 pub async fn serve(
@@ -271,7 +285,8 @@ async fn health(State(state): State<Arc<AppState>>) -> Response {
     let mut response = Json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
-        "roots": state.roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
+        "desktop_version": std::env::var("LINEAGEFS_DESKTOP_VERSION").ok(),
+        "roots": roots_snapshot(&state).iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
         "files": files,
         "islands": islands,
         "stacks": stacks,
@@ -541,7 +556,7 @@ async fn thumbnail(
         (file, feat)
     };
     let path = PathBuf::from(&file.absolute_path);
-    if !canonical_under_roots(&state.roots, &path) {
+    if !canonical_under_roots(&roots_snapshot(&state), &path) {
         return (StatusCode::FORBIDDEN, "outside mounted roots").into_response();
     }
     let rgba = if size <= 64 {
@@ -584,7 +599,7 @@ async fn raw_file(
         }
     };
     let path = PathBuf::from(&file.absolute_path);
-    if !canonical_under_roots(&state.roots, &path) {
+    if !canonical_under_roots(&roots_snapshot(&state), &path) {
         return (StatusCode::FORBIDDEN, "outside mounted roots").into_response();
     }
     let meta = match tokio::fs::metadata(&path).await {
@@ -665,9 +680,9 @@ async fn atlas_bin(State(state): State<Arc<AppState>>) -> Response {
             .filter(|f| {
                 f.id >= 1
                     && f.id <= crate::engine::ATLAS_TILE_LIMIT as u64
-                    && path_under_roots(&state.roots, Path::new(&f.absolute_path))
+                    && path_under_roots(&roots_snapshot(&state), Path::new(&f.absolute_path))
                     && (!Path::new(&f.absolute_path).exists()
-                        || canonical_under_roots(&state.roots, Path::new(&f.absolute_path)))
+                        || canonical_under_roots(&roots_snapshot(&state), Path::new(&f.absolute_path)))
             })
             .cloned()
             .collect();
@@ -760,7 +775,7 @@ async fn import_topology(
         .nodes
         .iter()
         .map(|n| n.absolute_path.as_str())
-        .any(|path| !path_under_roots(&state.roots, Path::new(path)))
+        .any(|path| !path_under_roots(&roots_snapshot(&state), Path::new(path)))
     {
         return (
             StatusCode::BAD_REQUEST,
@@ -799,7 +814,7 @@ async fn archive_preview(
             if preview
                 .moves
                 .iter()
-                .any(|m| !path_under_roots(&state.roots, Path::new(&m.original_path)))
+                .any(|m| !path_under_roots(&roots_snapshot(&state), Path::new(&m.original_path)))
             {
                 return (StatusCode::FORBIDDEN, "stack path outside mounted roots").into_response();
             }
@@ -819,8 +834,8 @@ async fn restore_preview(
     match state.store.preview_restore_archive(transaction_id) {
         Ok(preview) => {
             if preview.moves.iter().any(|m| {
-                !path_under_roots(&state.roots, Path::new(&m.original_path))
-                    || !path_under_roots(&state.roots, Path::new(&m.archived_path))
+                !path_under_roots(&roots_snapshot(&state), Path::new(&m.original_path))
+                    || !path_under_roots(&roots_snapshot(&state), Path::new(&m.archived_path))
             }) {
                 return (StatusCode::FORBIDDEN, "restore path outside mounted roots").into_response();
             }
@@ -932,7 +947,7 @@ async fn archive_stack(State(state): State<Arc<AppState>>, Json(req): Json<Stack
                 let Ok(Some(file)) = state.store.get_file(*fid) else {
                     return (StatusCode::BAD_REQUEST, "stack member not found").into_response();
                 };
-                if !canonical_under_roots(&state.roots, Path::new(&file.absolute_path)) {
+                if !canonical_under_roots(&roots_snapshot(&state), Path::new(&file.absolute_path)) {
                     return (StatusCode::FORBIDDEN, "stack path outside mounted roots").into_response();
                 }
             }
@@ -962,10 +977,10 @@ async fn restore_archive(State(state): State<Arc<AppState>>, Json(req): Json<Res
         Ok(list) => {
             if let Some(tx) = list.into_iter().find(|t| t.id == req.transaction_id) {
                 for m in &tx.moves {
-                    if !path_under_roots(&state.roots, Path::new(&m.original_path)) {
+                    if !path_under_roots(&roots_snapshot(&state), Path::new(&m.original_path)) {
                         return (StatusCode::FORBIDDEN, "restore target outside mounted roots").into_response();
                     }
-                    if !canonical_under_roots(&state.roots, Path::new(&m.archived_path)) {
+                    if !canonical_under_roots(&roots_snapshot(&state), Path::new(&m.archived_path)) {
                         return (StatusCode::FORBIDDEN, "archive source outside mounted roots").into_response();
                     }
                 }
@@ -1087,6 +1102,211 @@ async fn rescan(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 #[derive(Deserialize)]
+struct RootsRequest {
+    roots: Vec<String>,
+}
+
+pub fn load_roots_config(path: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    value
+        .get("roots")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn save_roots_config(path: &Path, roots: &[PathBuf]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let payload = json!({"roots": roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>()});
+    std::fs::write(path, serde_json::to_vec_pretty(&payload).unwrap_or_default())
+}
+
+fn normalize_roots(raw: &[String]) -> std::result::Result<Vec<PathBuf>, String> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for item in raw {
+        let text = item.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(text);
+        if !path.is_absolute() {
+            return Err(format!("必须是绝对路径：{text}"));
+        }
+        if !path.is_dir() {
+            return Err(format!("目录不存在或不是文件夹：{text}"));
+        }
+        let display = PathBuf::from(lineagefs_core::canonical_display_path(&path));
+        let key = normalize_path_key(&display.to_string_lossy());
+        if seen.insert(key) {
+            out.push(display);
+        }
+    }
+    Ok(out)
+}
+
+async fn get_roots(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let roots = roots_snapshot(&state);
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok();
+    Json(json!({
+        "roots": roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
+        "demo_root": state.demo_root.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "home": home,
+        "platform": std::env::consts::OS,
+        "can_pick": cfg!(target_os = "windows")
+    }))
+}
+
+async fn apply_roots(state: &Arc<AppState>, new_roots: Vec<PathBuf>) -> std::result::Result<Value, String> {
+    let roots_for_task = new_roots.clone();
+    let store = state.store.clone();
+    let engine = state.engine.clone();
+    let scan = tokio::task::spawn_blocking(move || -> anyhow::Result<crate::engine::ScanOutcome> {
+        let outcome = scan_roots(&roots_for_task, &store, LayoutConfig::default(), None)?;
+        let cfg = engine.read().cfg;
+        let fresh = GraphEngine::load_from_store(&store, cfg)?;
+        *engine.write() = fresh;
+        Ok(outcome)
+    })
+    .await
+    .map_err(|e| format!("索引任务失败：{e}"))?
+    .map_err(|e| e.to_string())?;
+    *state.roots.write() = new_roots.clone();
+    *state.scan_stats.write() = Some(scan.stats.clone());
+    state.thumb_cache.lock().clear();
+    *state.atlas_cache.lock() = None;
+    if let Some(watcher) = &state.watcher {
+        if let Some(w) = watcher.lock().as_ref() {
+            w.set_roots(&new_roots);
+        }
+    }
+    let persisted = if let Some(cfg_path) = &state.roots_config {
+        save_roots_config(cfg_path, &new_roots).is_ok()
+    } else {
+        false
+    };
+    let _ = state.events.send(json!({
+        "type": "graph_reloaded",
+        "reason": "roots_changed",
+        "roots": new_roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>()
+    }).to_string());
+    let _ = state.events.send(json!({"type": "roots_changed", "roots": new_roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>()}).to_string());
+    Ok(json!({
+        "ok": true,
+        "roots": new_roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
+        "stats": scan.stats,
+        "persisted": persisted
+    }))
+}
+
+async fn set_roots(State(state): State<Arc<AppState>>, Json(req): Json<RootsRequest>) -> Response {
+    let new_roots = match normalize_roots(&req.roots) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    };
+    match apply_roots(&state, new_roots).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    }
+}
+
+async fn add_demo_root(State(state): State<Arc<AppState>>) -> Response {
+    let Some(demo) = state.demo_root.clone() else {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "未找到演示数据目录"}))).into_response();
+    };
+    if !demo.is_dir() {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "演示数据目录不存在"}))).into_response();
+    }
+    let mut roots = roots_snapshot(&state);
+    let key = normalize_path_key(&demo.to_string_lossy());
+    if !roots.iter().any(|r| normalize_path_key(&r.to_string_lossy()) == key) {
+        roots.push(PathBuf::from(lineagefs_core::canonical_display_path(&demo)));
+    }
+    match apply_roots(&state, roots).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    }
+}
+
+async fn organize_suggestions(State(state): State<Arc<AppState>>) -> Response {
+    match state.store.organize_report() {
+        Ok(report) => Json(report).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct DetachRequest {
+    file_id: FileId,
+}
+
+async fn detach_stack(State(state): State<Arc<AppState>>, Json(req): Json<DetachRequest>) -> Response {
+    let Some(file) = state.store.get_file(req.file_id).ok().flatten() else {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "file not found"}))).into_response();
+    };
+    if !canonical_under_roots(&roots_snapshot(&state), Path::new(&file.absolute_path)) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "path outside mounted roots"}))).into_response();
+    }
+    match state.store.detach_from_stack(req.file_id) {
+        Ok(stack) => {
+            reload_engine(&state);
+            let _ = state
+                .events
+                .send(json!({"type":"graph_reloaded","reason":"detach_stack","file_id":req.file_id,"stack":stack}).to_string());
+            Json(json!({"ok": true, "stack": stack})).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": redact_error(&state, &e)}))).into_response(),
+    }
+}
+
+async fn pick_root() -> Response {
+    #[cfg(target_os = "windows")]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '选择 LineageFS 要索引的文件夹'; $d.ShowNewFolderButton = $true; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Write-Output $d.SelectedPath }";
+        let out = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("powershell")
+                .args(["-NoProfile", "-STA", "-Command", script])
+                .output()
+        })
+        .await;
+        match out {
+            Ok(Ok(output)) if output.status.success() => {
+                let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if text.is_empty() {
+                    return Json(json!({"cancelled": true})).into_response();
+                }
+                let path = PathBuf::from(&text);
+                if !path.is_dir() {
+                    return (StatusCode::BAD_REQUEST, Json(json!({"error": "所选目录不可用"}))).into_response();
+                }
+                Json(json!({"path": lineagefs_core::canonical_display_path(&path)})).into_response()
+            }
+            _ => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "无法打开系统文件夹选择器，请直接输入绝对路径"}))).into_response(),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        (StatusCode::NOT_IMPLEMENTED, Json(json!({"error": "当前平台不支持系统文件夹选择器，请直接输入绝对路径"}))).into_response()
+    }
+}
+
+#[derive(Deserialize)]
 struct OpenRequest {
     file_id: FileId,
 }
@@ -1100,7 +1320,7 @@ async fn open_file(State(state): State<Arc<AppState>>, Json(req): Json<OpenReque
         }
     };
     let path = PathBuf::from(&file.absolute_path);
-    if !canonical_under_roots(&state.roots, &path) {
+    if !canonical_under_roots(&roots_snapshot(&state), &path) {
         return (StatusCode::FORBIDDEN, "outside mounted roots").into_response();
     }
     match open_with_default_app(&path) {
@@ -1231,7 +1451,7 @@ fn canonical_under_roots(roots: &[PathBuf], path: &Path) -> bool {
 pub fn spawn_indexer(
     engine: Arc<RwLock<GraphEngine>>,
     store: Arc<Store>,
-    roots: Vec<PathBuf>,
+    roots: Arc<RwLock<Vec<PathBuf>>>,
     watch_rx: Receiver<WatchBatch>,
     cmd_rx: Receiver<IndexCommand>,
     events: broadcast::Sender<String>,
@@ -1242,27 +1462,28 @@ pub fn spawn_indexer(
         .name("lineagefs-indexer".to_string())
         .spawn(move || {
             loop {
+                let roots_now = roots.read().clone();
                 crossbeam_channel::select! {
                     recv(watch_rx) -> msg => {
                         match msg {
-                            Ok(WatchBatch::Paths(paths)) => process_paths(&engine, &store, &roots, &paths, &events, &bridge_events, &watch_suppress),
-                            Ok(WatchBatch::Rescan) => process_rescan(&engine, &store, &roots, &events),
+                            Ok(WatchBatch::Paths(paths)) => process_paths(&engine, &store, &roots_now, &paths, &events, &bridge_events, &watch_suppress),
+                            Ok(WatchBatch::Rescan) => process_rescan(&engine, &store, &roots_now, &events),
                             Err(_) => {}
                         }
                     }
                     recv(cmd_rx) -> cmd => {
                         match cmd {
-                            Ok(IndexCommand::Paths(paths)) => process_paths(&engine, &store, &roots, &paths, &events, &bridge_events, &watch_suppress),
-                            Ok(IndexCommand::Rescan) => process_rescan(&engine, &store, &roots, &events),
-                            Ok(IndexCommand::Reload) => process_reload(&engine, &store, &roots, &events),
+                            Ok(IndexCommand::Paths(paths)) => process_paths(&engine, &store, &roots_now, &paths, &events, &bridge_events, &watch_suppress),
+                            Ok(IndexCommand::Rescan) => process_rescan(&engine, &store, &roots_now, &events),
+                            Ok(IndexCommand::Reload) => process_reload(&engine, &store, &roots_now, &events),
                             Ok(IndexCommand::BridgeEvent(ev)) => match ev {
                                 BridgeEvent::FilesChanged { paths } => {
                                     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-                                    process_paths(&engine, &store, &roots, &paths, &events, &bridge_events, &watch_suppress);
+                                    process_paths(&engine, &store, &roots_now, &paths, &events, &bridge_events, &watch_suppress);
                                 }
                                 BridgeEvent::ArchiveOrRestore => {
                                     watch_suppress.lock().insert("__all__".to_string(), now_ms() + 1200);
-                                    process_reload(&engine, &store, &roots, &events);
+                                    process_reload(&engine, &store, &roots_now, &events);
                                 }
                             },
                             Ok(IndexCommand::Shutdown) => break,

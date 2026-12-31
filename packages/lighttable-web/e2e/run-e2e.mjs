@@ -67,6 +67,49 @@ const versionCheck = await page.evaluate(async () => {
 });
 assert('version-check', versionCheck.ui.length > 0 && versionCheck.ui === versionCheck.daemon && versionCheck.compatible && versionCheck.afterCompatible && versionCheck.badge === `v${versionCheck.ui}`, JSON.stringify(versionCheck));
 
+const rootsApi = await page.evaluate(async () => {
+  const r = await fetch('/api/roots');
+  const j = await r.json();
+  return { ok: r.ok, roots: j.roots?.length || 0, demo: !!j.demo_root, canPick: !!j.can_pick };
+});
+assert('roots-api', rootsApi.ok && rootsApi.roots >= 1 && rootsApi.demo, JSON.stringify(rootsApi));
+
+const trigramApi = await page.evaluate(async () => {
+  const r = await fetch('/api/search?q=tometry&limit=3');
+  const j = await r.json();
+  return { ok: r.ok, engine: j.engine, total: j.total };
+});
+assert('search-trigram-api', trigramApi.ok && trigramApi.engine === 'fts5-trigram' && trigramApi.total >= 1, JSON.stringify(trigramApi));
+
+await domClick('#btn-roots');
+await page.waitForFunction(() => !document.querySelector('#roots-dialog')?.classList.contains('hidden'), null, { timeout: 10000, polling: 100 });
+const rootsDialog = await page.evaluate(() => ({
+  visible: !document.querySelector('#roots-dialog')?.classList.contains('hidden'),
+  title: document.querySelector('#roots-title')?.textContent || '',
+  rows: document.querySelectorAll('.roots-row').length,
+  input: !!document.querySelector('#root-path-input'),
+  canClose: !!document.querySelector('#roots-dialog [data-roots-close]'),
+}));
+assert('roots-dialog', rootsDialog.visible && rootsDialog.title.includes('索引目录') && rootsDialog.rows >= 1 && rootsDialog.input && rootsDialog.canClose, JSON.stringify(rootsDialog));
+await domClick('#roots-dialog [data-roots-close]');
+await page.waitForFunction(() => document.querySelector('#roots-dialog')?.classList.contains('hidden'), null, { timeout: 10000, polling: 100 });
+
+await domClick('#btn-organize');
+await page.waitForFunction(() => {
+  const host = document.querySelector('#organize-dialog');
+  const body = document.querySelector('#organize-body');
+  return host && !host.classList.contains('hidden') && body && body.innerText.length > 0 && !body.innerText.includes('正在分析');
+}, null, { timeout: 15000, polling: 100 });
+const organizeDialog = await page.evaluate(() => ({
+  visible: !document.querySelector('#organize-dialog')?.classList.contains('hidden'),
+  sections: document.querySelectorAll('.organize-section').length,
+  cards: document.querySelectorAll('.organize-card').length,
+  text: document.querySelector('#organize-body')?.innerText.slice(0, 120) || '',
+}));
+assert('organize-dialog', organizeDialog.visible && organizeDialog.sections >= 1 && organizeDialog.cards >= 1, JSON.stringify(organizeDialog));
+await domClick('#organize-dialog [data-organize-close]');
+await page.waitForFunction(() => document.querySelector('#organize-dialog')?.classList.contains('hidden'), null, { timeout: 10000, polling: 100 });
+
 for (const kind of ['pdf', 'image', 'code', 'text', 'spreadsheet', 'presentation', 'document']) {
   const id = await page.evaluate((kind) => [...window.__lineagefs.files.values()].find((f) => f.kind === kind)?.id, kind);
   if (!id) { pass(`quicklook-${kind}`, 'no sample'); continue; }

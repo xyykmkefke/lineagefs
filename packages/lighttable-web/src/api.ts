@@ -4,9 +4,13 @@ import type {
   InstanceRecord,
   LineageView,
   MetaResponse,
+  OrganizeReport,
   QuickLookData,
+  RootsInfo,
+  RootsUpdateResponse,
   SearchResponse,
   StackDetail,
+  VersionStack,
 } from './types';
 
 let apiToken = '';
@@ -273,6 +277,34 @@ export function thumbnailUrl(id: number, size = 512): string {
 
 export function rawUrl(id: number): string {
   return `/api/raw/${id}`;
+}
+
+export async function getOrganizeReport(): Promise<OrganizeReport> {
+  const r = await fetch('/api/organize/suggestions');
+  if (!r.ok) throw new Error(`organize ${r.status}`);
+  return r.json();
+}
+
+export async function detachFromStack(fileId: number): Promise<{ ok: boolean; stack: VersionStack }> {
+  return postJson<{ ok: boolean; stack: VersionStack }>('/api/stack/detach', { file_id: fileId });
+}
+
+export async function getRoots(): Promise<RootsInfo> {
+  const r = await fetch('/api/roots');
+  if (!r.ok) throw new Error(`roots ${r.status}`);
+  return r.json();
+}
+
+export async function setRoots(roots: string[]): Promise<RootsUpdateResponse> {
+  return postJson<RootsUpdateResponse>('/api/roots', { roots });
+}
+
+export async function pickRoot(): Promise<{ path?: string; cancelled?: boolean }> {
+  return postJson<{ path?: string; cancelled?: boolean }>('/api/roots/pick', {});
+}
+
+export async function addDemoRoot(): Promise<RootsUpdateResponse> {
+  return postJson<RootsUpdateResponse>('/api/roots/demo', {});
 }
 
 export async function searchFiles(q: string, group = 'all', limit = 20): Promise<SearchResponse> {

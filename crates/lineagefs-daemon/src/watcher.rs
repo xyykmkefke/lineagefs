@@ -21,6 +21,7 @@ pub enum WatchBatch {
 
 enum WatchMessage {
     Event { kind: EventKind, paths: Vec<PathBuf> },
+    SetRoots(Vec<PathBuf>),
     Shutdown,
 }
 
@@ -70,6 +71,10 @@ impl PrunedWatcher {
         })
     }
 
+    pub fn set_roots(&self, roots: &[PathBuf]) {
+        let _ = self.tx.send(WatchMessage::SetRoots(roots.to_vec()));
+    }
+
     pub fn stop(&mut self) {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.tx.send(WatchMessage::Shutdown);
@@ -110,6 +115,21 @@ fn manager_loop(
         };
         match raw_rx.recv_timeout(timeout) {
             Ok(WatchMessage::Shutdown) => break,
+            Ok(WatchMessage::SetRoots(new_roots)) => {
+                let keys: Vec<String> = watched_dirs.iter().cloned().collect();
+                for key in keys {
+                    let _ = watcher.unwatch(Path::new(&key));
+                    watched_dirs.remove(&key);
+                }
+                pending.clear();
+                coalescing = false;
+                for root in &new_roots {
+                    if root.exists() {
+                        register_dir_tree(&mut watcher, &mut watched_dirs, root);
+                    }
+                }
+                continue;
+            }
             Ok(WatchMessage::Event { kind, paths }) => {
                 if matches!(kind, EventKind::Access(_)) {
                     continue;
@@ -185,8 +205,13 @@ fn register_dir_tree(watcher: &mut RecommendedWatcher, watched: &mut HashSet<Str
                 continue;
             }
         }
-        if watcher.watch(&dir, RecursiveMode::NonRecursive).is_ok() {
-            watched.insert(key);
+        match watcher.watch(&dir, RecursiveMode::NonRecursive) {
+            Ok(()) => {
+                watched.insert(key);
+            }
+            Err(e) => {
+                eprintln!("[watch] failed to watch {}: {e}", dir.display());
+            }
         }
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for entry in rd.flatten() {

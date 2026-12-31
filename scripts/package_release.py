@@ -91,6 +91,18 @@ copy_if_exists(proj / "scripts/release_README.txt", rel / "README.txt")
 
 build_portable_zip()
 
+extra_dir = os.environ.get("LINEAGEFS_EXTRA_ASSETS", "").strip()
+if extra_dir and Path(extra_dir).is_dir():
+    for extra in sorted(Path(extra_dir).glob("*")):
+        if extra.is_file():
+            shutil.copy2(extra, rel / extra.name)
+            print("copied extra asset", extra.name)
+
+import subprocess
+sbom_proc = subprocess.run([sys.executable, str(proj / "scripts/generate_sbom.py"), "--out", str(rel / "sbom.cdx.json")], check=False)
+if sbom_proc.returncode != 0:
+    print("warning: sbom generation failed", sbom_proc.returncode)
+
 docs = rel / "docs"
 docs.mkdir(exist_ok=True)
 doc_src = root if list(root.glob("LineageFS-*.md")) else proj / "docs"

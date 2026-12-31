@@ -99,25 +99,31 @@ fn start_daemon(app: &tauri::AppHandle) -> Option<Child> {
             );
         }
     }
-    let root = resolve_root(app);
+    let roots_config = resolve_roots_config(app);
+    let roots = load_roots_config(&roots_config);
     let db = resolve_db_path(app);
     let web_dist = resolve_web_dist(app);
-    let _ = std::fs::create_dir_all(&root);
     if let Some(parent) = db.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
 
     let mut cmd = Command::new(&daemon);
-    cmd.arg("serve")
-        .arg("--root")
-        .arg(&root)
-        .arg("--db")
+    cmd.arg("serve");
+    for root in &roots {
+        cmd.arg("--root").arg(root);
+    }
+    cmd.arg("--roots-config").arg(&roots_config);
+    if let Some(demo) = resolve_demo_root(app) {
+        cmd.arg("--demo-root").arg(demo);
+    }
+    cmd.arg("--db")
         .arg(&db)
         .arg("--bind")
         .arg(format!("127.0.0.1:{port}"));
     if let Some(dist) = web_dist {
         cmd.arg("--web-dist").arg(dist);
     }
+    cmd.env("LINEAGEFS_DESKTOP_VERSION", env!("CARGO_PKG_VERSION"));
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -179,29 +185,52 @@ fn resolve_daemon_bin() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-fn resolve_root(app: &tauri::AppHandle) -> PathBuf {
-    if let Ok(root) = std::env::var("LINEAGEFS_ROOT") {
-        return PathBuf::from(root);
+fn resolve_roots_config(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(dir) = app.path().app_data_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        return dir.join("roots.json");
     }
+    PathBuf::from("lineagefs-roots.json")
+}
+
+fn load_roots_config(path: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    value
+        .get("roots")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn resolve_demo_root(app: &tauri::AppHandle) -> Option<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         for ancestor in cwd.ancestors().take(6) {
             let demo = ancestor.join("demo_data");
             if demo.is_dir() {
-                return demo;
+                return Some(demo);
             }
         }
     }
     if let Ok(resource_dir) = app.path().resource_dir() {
         let demo = resource_dir.join("demo_data");
         if demo.is_dir() {
-            return demo;
+            return Some(demo);
         }
     }
-    let home = app
-        .path()
-        .home_dir()
-        .unwrap_or_else(|_| PathBuf::from("."));
-    home.join("LineageFS")
+    None
 }
 
 fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {

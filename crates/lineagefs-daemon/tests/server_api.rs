@@ -25,7 +25,10 @@ fn test_state_with_roots(roots: Vec<std::path::PathBuf>) -> Arc<AppState> {
     Arc::new(AppState {
         store,
         engine,
-        roots,
+        roots: Arc::new(RwLock::new(roots)),
+        roots_config: None,
+        demo_root: None,
+        watcher: None,
         ws_token: "test-token".to_string(),
         bridge: Arc::new(RwLock::new(None)),
         events,
@@ -513,4 +516,63 @@ async fn search_endpoint_returns_fts_hits_and_respects_group() {
     let (_, code) = get_json(app, "/api/search?q=photometry&group=code").await;
     assert_eq!(code["total"], 1);
     assert_eq!(code["hits"][0]["file_id"], 2);
+}
+
+
+#[tokio::test]
+async fn roots_organize_and_detach_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("Report  v1.TXT"), "same duplicate payload").unwrap();
+    std::fs::write(root.join("copy.txt"), "same duplicate payload").unwrap();
+    let state = test_state_with_roots(vec![]);
+    let app = build_router(state.clone());
+
+    let (status, listed) = get_json(app.clone(), "/api/roots").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["roots"].as_array().map(|a| a.len()), Some(0));
+
+    let (status, bad) = post_json(app.clone(), "/api/roots", serde_json::json!({"roots": ["relative/path"]})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(bad["error"].as_str().unwrap_or("").contains("绝对路径"));
+
+    let root_text = root.to_string_lossy().to_string();
+    let (status, applied) = post_json(app.clone(), "/api/roots", serde_json::json!({"roots": [root_text]})).await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert_eq!(applied["stats"]["files"], 2);
+    assert_eq!(applied["roots"].as_array().map(|a| a.len()), Some(1));
+    let (status, listed) = get_json(app.clone(), "/api/roots").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["roots"].as_array().map(|a| a.len()), Some(1));
+
+    let (status, org) = get_json(app.clone(), "/api/organize/suggestions").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(org["duplicates"].as_array().map(|a| a.len()).unwrap_or(0) >= 1);
+    assert!(org["naming"].as_array().map(|a| a.len()).unwrap_or(0) >= 1);
+
+    let p1 = root.join("Report  v1.TXT");
+    let p2 = root.join("copy.txt");
+    let mut f1 = make_test_node(101, "Report  v1.TXT", 100, vec![1]);
+    let mut f2 = make_test_node(102, "copy.txt", 200, vec![2]);
+    f1.absolute_path = p1.to_string_lossy().to_string();
+    f2.absolute_path = p2.to_string_lossy().to_string();
+    f1.version_stack_id = Some(7);
+    f2.version_stack_id = Some(7);
+    state
+        .store
+        .replace_graph(
+            &[f1, f2],
+            &[FileFeatures { file_id: 101, ..Default::default() }, FileFeatures { file_id: 102, ..Default::default() }],
+            &[lineagefs_core::model::VersionStack { id: 7, member_file_ids: vec![101, 102], head_file_id: 102, stem_title: "report".into() }],
+            &[],
+            &[],
+        )
+        .unwrap();
+    let (status, detached) = post_json(app.clone(), "/api/stack/detach", serde_json::json!({"file_id": 101})).await;
+    assert_eq!(status, StatusCode::OK, "{detached}");
+    assert_eq!(detached["stack"]["member_file_ids"][0], 101);
+    assert!(state.store.get_stack(7).unwrap().unwrap().member_file_ids == vec![102]);
+    let (status, missing) = post_json(app, "/api/stack/detach", serde_json::json!({"file_id": 99999})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let _ = missing;
 }

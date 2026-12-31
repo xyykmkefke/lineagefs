@@ -7,7 +7,13 @@ import {
   getArchiveHistory,
   getArchivePreview,
   getHealth,
+  getOrganizeReport,
+  detachFromStack,
   getInstances,
+  getRoots,
+  pickRoot,
+  addDemoRoot,
+  setRoots,
   getLineage,
   getMeta,
   getPdfDecompUrl,
@@ -38,6 +44,8 @@ import {
   type ClusterIsland,
   type FileMeta,
   type GraphDelta,
+  type OrganizeReport,
+  type RootsInfo,
   type Health,
   type InstanceRecord,
   type LineageEdge,
@@ -372,8 +380,20 @@ let searchServerSeq = 0;
 let searchServerTimer: number | null = null;
 let searchEngineLabel = 'local';
 
-let versionInfo = { ui: __APP_VERSION__, daemon: '', compatible: false, checkedAtMs: 0 };
+let versionInfo = { ui: __APP_VERSION__, daemon: '', desktop: '', compatible: false, checkedAtMs: 0 };
 let versionMismatchWarned = false;
+
+let rootsInfo: RootsInfo = { roots: [], demo_root: null, home: null, platform: '', can_pick: false };
+let rootsDraft: string[] = [];
+let rootsInputValue = '';
+let rootsOnboarding = false;
+let rootsBusy = false;
+let rootsError = '';
+let rootsNotice = '';
+
+let organizeReport: OrganizeReport | null = null;
+let organizeLoading = false;
+let organizeError = '';
 
 let importFileName = '';
 let importFileSize = 0;
@@ -427,6 +447,7 @@ async function init() {
 
   resize();
   await loadInitial();
+  await loadRoots(true);
   connectWS();
   (window as unknown as Record<string, unknown>).__lineagefs = {
     get camera() { return camera; },
@@ -440,6 +461,8 @@ async function init() {
     get quicklook() { return quicklook; },
     get renderer() { return renderer; },
     get versionInfo() { return versionInfo; },
+    get rootsInfo() { return rootsInfo; },
+    openRootsDialog,
     checkVersion,
     get fps() { return fpsValue; },
     get edgeCount() { return edgeCount; },
@@ -462,7 +485,7 @@ async function loadInitial() {
   try {
     health = await getHealth();
     wsToken = health.ws_token;
-    updateVersionInfo(health.version || '');
+    updateVersionInfo(health.version || '', health.desktop_version || '');
     const [meta, instances] = await Promise.all([getMeta(), getInstances()]);
     applyMeta(meta, instances, true);
     updateStats();
@@ -1247,6 +1270,7 @@ function renderInspector() {
           <div class="insp-stack-actions">
             <button class="btn ghost small" data-action="quicklook">胶片条预览</button>
             <button class="btn ghost small" data-action="archive">归档旧版本</button>
+            ${stackMembers.length > 1 ? '<button class="btn ghost small" data-action="detach-from-stack" title="如果该文件被误归入版本栈，可将其分离为独立版本栈">从版本栈分离</button>' : ''}
           </div>
         </div>
       ` : ''}
@@ -1678,7 +1702,7 @@ function focusModal(container: HTMLElement) {
 }
 
 function activeDialog(): HTMLElement | null {
-  for (const id of ['shortcut-help', 'import-dialog', 'archive-preview', 'archive-history']) {
+  for (const id of ['roots-dialog', 'shortcut-help', 'import-dialog', 'organize-dialog', 'archive-preview', 'archive-history']) {
     const el = $(id);
     if (!el.classList.contains('hidden')) return el;
   }
@@ -1969,6 +1993,262 @@ function renderImportDialog() {
     </div>
     <div class="import-warning">导入将替换当前图数据库中的文件、岛屿、版本栈与血缘边；不会移动或修改磁盘上的物理文件。拓扑导出不包含 embedding 与文本特征，导入后 QuickLook 仍按节点原始路径读取文件。</div>
     <div class="import-actions"><button class="btn ghost" data-import-choose>重新选择</button><button class="btn ghost" data-import-close>取消</button><button class="btn accent" id="import-confirm">确认导入</button></div>`;
+}
+
+async function openOrganizeDialog() {
+  rememberModalFocus('btn-organize');
+  organizeReport = null;
+  organizeError = '';
+  organizeLoading = true;
+  $('organize-dialog').classList.remove('hidden');
+  renderOrganizeDialog();
+  focusModal($('organize-dialog'));
+  try {
+    organizeReport = await getOrganizeReport();
+  } catch (err) {
+    organizeError = (err as Error).message;
+  }
+  organizeLoading = false;
+  renderOrganizeDialog();
+}
+
+function closeOrganizeDialog() {
+  const host = $('organize-dialog');
+  if (host.classList.contains('hidden')) return;
+  host.classList.add('hidden');
+  restoreModalFocus();
+}
+
+function renderOrganizeDialog() {
+  const body = $('organize-body');
+  if (organizeLoading) {
+    body.innerHTML = `<div class="organize-empty" role="status">正在分析重复文件、旧版本与命名…</div>`;
+    return;
+  }
+  if (organizeError) {
+    body.innerHTML = `<div class="import-error">${escapeHtml(organizeError)}</div><div class="import-actions"><button class="btn ghost" data-organize-retry>重试</button></div>`;
+    return;
+  }
+  const report = organizeReport;
+  if (!report) {
+    body.innerHTML = `<div class="organize-empty">暂无整理建议</div>`;
+    return;
+  }
+  const dupSection = report.duplicates.length
+    ? `<div class="organize-section"><h3>重复内容 · ${report.duplicates.length} 组</h3>${report.duplicates
+        .map(
+          (g) => `<div class="organize-card"><div class="organize-card-head"><strong>${escapeHtml(g.file_names[0])}</strong><small>${g.file_names.length} 个相同内容 · ${formatBytes(g.size_bytes)}</small></div><div class="organize-files">${g.file_names
+            .map((name, i) => `<div class="organize-file"><span title="${escapeHtml(name)}">${escapeHtml(name)}</span><button type="button" data-organize-file="${g.file_ids[i]}">查看</button></div>`)
+            .join('')}</div></div>`,
+        )
+        .join('')}</div>`
+    : '';
+  const archiveSection = report.archive_candidates.length
+    ? `<div class="organize-section"><h3>可归档旧版本 · ${report.archive_candidates.length} 个版本栈</h3>${report.archive_candidates
+        .map(
+          (c) => `<div class="organize-card"><div class="organize-card-head"><strong>${escapeHtml(c.stem_title)}</strong><small>${c.old_file_ids.length} 个旧版本 · ${formatBytes(c.total_bytes)}</small><button type="button" data-organize-archive="${c.stack_id}">归档旧版本…</button></div><div class="organize-files">${c.old_file_names
+            .map((name) => `<div class="organize-file"><span>${escapeHtml(name)}</span></div>`)
+            .join('')}</div></div>`,
+        )
+        .join('')}</div>`
+    : '';
+  const namingSection = report.naming.length
+    ? `<div class="organize-section"><h3>命名建议 · ${report.naming.length} 个文件</h3>${report.naming
+        .map(
+          (n) => `<div class="organize-card"><div class="organize-card-head"><strong>${escapeHtml(n.file_name)}</strong><small>${escapeHtml(n.issue)} → ${escapeHtml(n.suggested_name)}</small><button type="button" data-organize-file="${n.file_id}">查看</button></div></div>`,
+        )
+        .join('')}</div>`
+    : '';
+  const content = dupSection + archiveSection + namingSection;
+  body.innerHTML = content
+    ? `${content}<div class="organize-note">整理建议仅用于提示：LineageFS 不会自动重命名、移动或删除磁盘文件。归档旧版本会进入“确认归档”预览，只有显式确认后才会移动旧版本到 .lineage_archive。</div>`
+    : `<div class="organize-empty">没有发现重复内容、可归档旧版本或明显命名问题。</div>`;
+}
+
+async function loadRoots(initial = false) {
+  try {
+    const info = await getRoots();
+    rootsInfo = info;
+    if (initial) rootsDraft = [...info.roots];
+    if (info.roots.length === 0) {
+      openRootsDialog(true);
+    }
+  } catch (err) {
+    console.warn('[roots] load failed', err);
+  }
+}
+
+function openRootsDialog(onboarding = false) {
+  const host = $('roots-dialog');
+  if (host.classList.contains('hidden')) rememberModalFocus('btn-roots');
+  rootsOnboarding = onboarding || rootsInfo.roots.length === 0;
+  if (host.classList.contains('hidden') || onboarding) rootsDraft = [...rootsInfo.roots];
+  rootsError = '';
+  rootsNotice = '';
+  rootsInputValue = '';
+  host.classList.remove('hidden');
+  renderRootsDialog();
+  focusModal(host);
+}
+
+function closeRootsDialog() {
+  const host = $('roots-dialog');
+  if (host.classList.contains('hidden')) return;
+  if (rootsInfo.roots.length === 0) {
+    toast('请先添加至少一个索引目录，或使用演示数据', 'warn');
+    return;
+  }
+  host.classList.add('hidden');
+  rootsOnboarding = false;
+  restoreModalFocus();
+}
+
+function renderRootsDialog() {
+  const host = $('roots-dialog');
+  $('roots-title').textContent = rootsOnboarding ? '欢迎使用 LineageFS' : '索引目录';
+  $('roots-close-btn').style.display = rootsOnboarding ? 'none' : '';
+  const rows = rootsDraft.length
+    ? rootsDraft
+        .map(
+          (r, i) => `<div class="roots-row"><span title="${escapeHtml(r)}">${escapeHtml(r)}</span><button type="button" data-roots-remove="${i}" aria-label="移除目录 ${escapeHtml(r)}">移除</button></div>`,
+        )
+        .join('')
+    : `<div class="roots-empty">尚未选择索引目录</div>`;
+  const intro = rootsOnboarding
+    ? '<strong>首次使用：</strong>选择一个或多个本地文件夹，LineageFS 只读扫描并建立本地血缘图；数据只保存在本机，不会上传，也不会移动或修改原始文件。'
+    : '管理要索引的本地文件夹（支持多根目录）。保存后会重新扫描并重建图谱；移除根目录不会删除磁盘文件。';
+  $('roots-body').innerHTML = `
+    <div class="roots-intro">${intro}</div>
+    ${rootsError ? `<div class="roots-error" role="alert">${escapeHtml(rootsError)}</div>` : ''}
+    <div class="roots-list" aria-label="当前索引目录">${rows}</div>
+    <div class="roots-add-row">
+      <input id="root-path-input" type="text" placeholder="输入文件夹绝对路径，例如 C:\\Users\\你\\Documents" aria-label="文件夹绝对路径" value="${escapeHtml(rootsInputValue)}" />
+      <button class="btn ghost" type="button" data-roots-pick ${rootsInfo.can_pick ? '' : 'disabled'}>选择文件夹…</button>
+      <button class="btn ghost" type="button" data-roots-add>添加目录</button>
+    </div>
+    <div class="roots-hint">提示：建议先选择项目目录或资料文件夹，避免直接索引整个系统盘或用户主目录。支持多个根目录；保存后会重建本地索引，原始文件零改动。</div>
+    ${rootsNotice ? `<div class="roots-busy" role="status">${escapeHtml(rootsNotice)}</div>` : ''}
+    <div class="roots-actions">
+      <div>
+        ${rootsInfo.demo_root ? `<button class="btn ghost" type="button" data-roots-demo ${rootsBusy ? 'disabled' : ''}>使用演示数据</button>` : ''}
+        ${!rootsOnboarding ? `<button class="btn ghost" type="button" data-roots-close>取消</button>` : ''}
+      </div>
+      <div>
+        <button class="btn accent" type="button" data-roots-save ${rootsBusy || rootsDraft.length === 0 ? 'disabled' : ''}>${rootsBusy ? '正在重建索引…' : '保存并重建索引'}</button>
+      </div>
+    </div>`;
+  const input = $('root-path-input') as HTMLInputElement | null;
+  if (input) {
+    input.addEventListener('input', () => {
+      rootsInputValue = input.value;
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addRootFromInput();
+      }
+    });
+  }
+}
+
+function addRootFromInput() {
+  const input = $('root-path-input') as HTMLInputElement | null;
+  const value = (input?.value ?? rootsInputValue).trim();
+  rootsInputValue = value;
+  if (!value) {
+    rootsError = '请输入文件夹绝对路径';
+    renderRootsDialog();
+    return;
+  }
+  const absolute = /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('/') || value.startsWith('\\\\');
+  if (!absolute) {
+    rootsError = '请输入绝对路径（例如 C:\\文件夹）';
+    renderRootsDialog();
+    return;
+  }
+  if (rootsDraft.some((r) => r.toLowerCase() === value.toLowerCase())) {
+    rootsError = '该目录已在列表中';
+    renderRootsDialog();
+    return;
+  }
+  rootsDraft = [...rootsDraft, value];
+  rootsInputValue = '';
+  rootsError = '';
+  renderRootsDialog();
+  const next = $('root-path-input') as HTMLInputElement | null;
+  next?.focus();
+}
+
+async function saveRootsDraft() {
+  if (rootsBusy || rootsDraft.length === 0) return;
+  rootsBusy = true;
+  rootsNotice = '正在扫描并重建索引…';
+  rootsError = '';
+  renderRootsDialog();
+  try {
+    const res = await setRoots(rootsDraft);
+    rootsInfo = { ...rootsInfo, roots: res.roots };
+    rootsDraft = [...res.roots];
+    rootsBusy = false;
+    rootsNotice = '';
+    rootsOnboarding = false;
+    $('roots-dialog').classList.add('hidden');
+    restoreModalFocus();
+    toast(`索引完成：${res.stats.files} 文件 / ${res.stats.islands} 岛屿 / ${res.stats.stacks} 栈 / ${res.stats.edges} 边`, 'ok');
+    await reloadAll();
+    fitAll();
+  } catch (err) {
+    rootsBusy = false;
+    rootsNotice = '';
+    rootsError = (err as Error).message;
+    renderRootsDialog();
+  }
+}
+
+async function useDemoRoot() {
+  if (rootsBusy) return;
+  rootsBusy = true;
+  rootsNotice = '正在加载演示数据…';
+  rootsError = '';
+  renderRootsDialog();
+  try {
+    const res = await addDemoRoot();
+    rootsInfo = { ...rootsInfo, roots: res.roots };
+    rootsDraft = [...res.roots];
+    rootsBusy = false;
+    rootsNotice = '';
+    rootsOnboarding = false;
+    $('roots-dialog').classList.add('hidden');
+    restoreModalFocus();
+    toast(`已加载演示数据：${res.stats.files} 文件 / ${res.stats.islands} 岛屿 / ${res.stats.stacks} 栈 / ${res.stats.edges} 边`, 'ok');
+    await reloadAll();
+    fitAll();
+  } catch (err) {
+    rootsBusy = false;
+    rootsNotice = '';
+    rootsError = (err as Error).message;
+    renderRootsDialog();
+  }
+}
+
+async function pickRootFromDialog() {
+  rootsError = '';
+  rootsNotice = '请在系统窗口中选择文件夹…';
+  renderRootsDialog();
+  try {
+    const res = await pickRoot();
+    rootsNotice = '';
+    if (res.path) {
+      rootsInputValue = res.path;
+      addRootFromInput();
+    } else {
+      renderRootsDialog();
+    }
+  } catch (err) {
+    rootsNotice = '';
+    rootsError = (err as Error).message;
+    renderRootsDialog();
+  }
 }
 
 function openImportDialog() {
@@ -2318,6 +2598,14 @@ function setupEvents() {
       hideContextMenu();
       cancelServerSearch();
       searchResultsEl.classList.add('hidden');
+      if (!$('roots-dialog').classList.contains('hidden')) {
+        closeRootsDialog();
+        return;
+      }
+      if (!$('organize-dialog').classList.contains('hidden')) {
+        closeOrganizeDialog();
+        return;
+      }
       if (!$('import-dialog').classList.contains('hidden')) {
         closeImportDialog();
         return;
@@ -2376,6 +2664,62 @@ function setupEvents() {
       importError = `JSON 解析失败：${(err as Error).message}`;
     }
     renderImportDialog();
+  });
+  $('btn-organize').addEventListener('click', () => void openOrganizeDialog());
+  $('organize-dialog').addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.id === 'organize-dialog' || target.closest('[data-organize-close]')) {
+      closeOrganizeDialog();
+      return;
+    }
+    if (target.closest('[data-organize-retry]')) {
+      void openOrganizeDialog();
+      return;
+    }
+    const archiveBtn = target.closest<HTMLElement>('[data-organize-archive]');
+    if (archiveBtn) {
+      const stackId = Number(archiveBtn.dataset.organizeArchive);
+      closeOrganizeDialog();
+      void openArchivePreview(stackId);
+      return;
+    }
+    const fileBtn = target.closest<HTMLElement>('[data-organize-file]');
+    if (fileBtn) {
+      const id = Number(fileBtn.dataset.organizeFile);
+      closeOrganizeDialog();
+      void selectFile(id).then(() => focusFile(id));
+    }
+  });
+  $('btn-roots').addEventListener('click', () => openRootsDialog(false));
+  $('roots-dialog').addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.id === 'roots-dialog' || target.closest('[data-roots-close]')) {
+      closeRootsDialog();
+      return;
+    }
+    const removeBtn = target.closest<HTMLElement>('[data-roots-remove]');
+    if (removeBtn) {
+      const idx = Number(removeBtn.dataset.rootsRemove);
+      rootsDraft = rootsDraft.filter((_, i) => i !== idx);
+      rootsError = '';
+      renderRootsDialog();
+      return;
+    }
+    if (target.closest('[data-roots-add]')) {
+      addRootFromInput();
+      return;
+    }
+    if (target.closest('[data-roots-pick]')) {
+      void pickRootFromDialog();
+      return;
+    }
+    if (target.closest('[data-roots-demo]')) {
+      void useDemoRoot();
+      return;
+    }
+    if (target.closest('[data-roots-save]')) {
+      void saveRootsDraft();
+    }
   });
   $('import-dialog').addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
@@ -2655,6 +2999,18 @@ async function handleInspectorAction(action: string) {
     focusFile(selectedId);
     return;
   }
+  if (action === 'detach-from-stack' && selectedId != null) {
+    const id = selectedId;
+    try {
+      await detachFromStack(id);
+      toast('已从版本栈分离并重建血缘', 'ok');
+      await reloadAll();
+      await selectFile(id);
+    } catch (err) {
+      toast(`分离失败：${(err as Error).message}`, 'error');
+    }
+    return;
+  }
   if (action === 'open' && selectedId != null) {
     await openExternal(selectedId);
     return;
@@ -2738,19 +3094,20 @@ function highlightSearchMatch(text: string, q: string): string {
   return `${escapeHtml(text.slice(0, idx))}<mark>${escapeHtml(text.slice(idx, idx + q.length))}</mark>${escapeHtml(text.slice(idx + q.length))}`;
 }
 
-function updateVersionInfo(daemonVersion: string) {
+function updateVersionInfo(daemonVersion: string, desktopVersion = '') {
   const ui = __APP_VERSION__;
-  const compatible = Boolean(daemonVersion) && daemonVersion === ui;
-  versionInfo = { ui, daemon: daemonVersion, compatible, checkedAtMs: Date.now() };
+  const compatible = Boolean(daemonVersion) && daemonVersion === ui && (!desktopVersion || desktopVersion === ui);
+  versionInfo = { ui, daemon: daemonVersion, desktop: desktopVersion, compatible, checkedAtMs: Date.now() };
   const el = $('status-version');
   el.textContent = `v${ui}`;
   el.classList.toggle('version-mismatch', !compatible);
+  const desktopPart = desktopVersion ? ` / desktop v${desktopVersion}` : '';
   el.title = compatible
-    ? `版本一致 · UI v${ui} / daemon v${daemonVersion}`
-    : `版本不一致 · UI v${ui} / daemon v${daemonVersion || '未知'}`;
+    ? `版本一致 · UI v${ui} / daemon v${daemonVersion}${desktopPart}`
+    : `版本不一致 · UI v${ui} / daemon v${daemonVersion || '未知'}${desktopPart}`;
   if (!compatible && !versionMismatchWarned) {
     versionMismatchWarned = true;
-    toast(`版本不一致：UI v${ui} / daemon v${daemonVersion || '未知'}，请同步 release`, 'warn');
+    toast(`版本不一致：UI v${ui} / daemon v${daemonVersion || '未知'}${desktopPart}，请同步 release`, 'warn');
   }
 }
 
@@ -2758,7 +3115,7 @@ async function checkVersion() {
   try {
     const h = await getHealth();
     wsToken = h.ws_token || wsToken;
-    updateVersionInfo(h.version || '');
+    updateVersionInfo(h.version || '', h.desktop_version || '');
   } catch (err) {
     toast(`版本检查失败：${(err as Error).message}`, 'error');
   }
@@ -2815,7 +3172,7 @@ function renderSearchPanel(
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-selected', String(active));
   });
-  const engineLabel = engine === 'fts5-unicode61' ? ' · FTS5' : engine === 'like-fallback' ? ' · 子串' : '';
+  const engineLabel = engine === 'fts5-unicode61' ? ' · FTS5' : engine === 'fts5-trigram' ? ' · FTS5 子串' : engine === 'like-fallback' ? ' · 子串' : '';
   const count = head.querySelector<HTMLElement>('.search-count');
   if (count) count.textContent = `${total} 个匹配${engineLabel}${total > rows.length ? ` · 显示前 ${rows.length}` : ''}`;
   const list = searchResultsEl.querySelector<HTMLElement>('.search-list')!;

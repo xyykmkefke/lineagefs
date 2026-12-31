@@ -136,6 +136,9 @@ jobs:
           LINEAGEFS_MIN_FPS: "1"
         run: npm run e2e
 
+      - name: Dirty corpus and watcher soak
+        run: python scripts/soak_test.py --binary target/debug/lineagefs-daemon.exe --files 80 --cycles 6 --ops-per-cycle 12
+
       - name: Stop daemon
         if: always()
         run: |

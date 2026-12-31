@@ -9,10 +9,11 @@ use lineagefs_bridge::{start_bridge, BridgeConfig};
 use lineagefs_core::layout::LayoutConfig;
 use lineagefs_core::model::ArchiveBackup;
 use lineagefs_core::util::random_token;
+use lineagefs_daemon::archive_bundle::{export_archive_bundle, restore_archive_bundle, verify_archive_bundle};
 use lineagefs_daemon::engine::{diff_scan_paths, GraphEngine};
 use lineagefs_daemon::scanner::scan_roots;
 use lineagefs_daemon::server::{
-    make_ws_token, serve, spawn_indexer, AppState, BridgeInfo, IndexCommand,
+    load_roots_config, make_ws_token, serve, spawn_indexer, AppState, BridgeInfo, IndexCommand,
 };
 use lineagefs_daemon::watcher::{PrunedWatcher, WatchBatch};
 use lineagefs_store::Store;
@@ -58,8 +59,12 @@ struct ScanArgs {
 
 #[derive(Parser)]
 struct ServeArgs {
-    #[arg(long = "root", required = true)]
+    #[arg(long = "root")]
     roots: Vec<PathBuf>,
+    #[arg(long)]
+    roots_config: Option<PathBuf>,
+    #[arg(long)]
+    demo_root: Option<PathBuf>,
     #[arg(long)]
     db: PathBuf,
     #[arg(long, default_value = "127.0.0.1:47820")]
@@ -142,6 +147,18 @@ struct AuditArgs {
     /// With --restore-backup: actually insert missing transaction metadata.
     #[arg(long)]
     apply: bool,
+    /// Root directory used for archive bundle export/restore path resolution.
+    #[arg(long)]
+    root: Option<PathBuf>,
+    /// Export a full archive bundle zip (manifest + transactions + archived files) to this path.
+    #[arg(long)]
+    export_bundle: Option<PathBuf>,
+    /// Verify a full archive bundle zip (hashes, manifest, entries).
+    #[arg(long)]
+    verify_bundle: Option<PathBuf>,
+    /// Dry-run restoring a full archive bundle zip (files + missing metadata); use --apply to write.
+    #[arg(long)]
+    restore_bundle: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -187,9 +204,41 @@ fn run_scan(args: ScanArgs) -> Result<()> {
     Ok(())
 }
 
+fn discover_demo_root(explicit: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join("demo_data");
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for anc in cwd.ancestors().take(5) {
+            let p = anc.join("demo_data");
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
 async fn run_serve(args: ServeArgs) -> Result<()> {
     let cfg = LayoutConfig::default();
-    let roots = canonical_roots(&args.roots);
+    let roots = if !args.roots.is_empty() {
+        canonical_roots(&args.roots)
+    } else if let Some(cfg_path) = &args.roots_config {
+        canonical_roots(&load_roots_config(cfg_path))
+    } else {
+        Vec::new()
+    };
+    let demo_root = discover_demo_root(args.demo_root.clone());
     let store = Arc::new(Store::open(&args.db)?);
     let (cmd_tx, cmd_rx) = unbounded::<IndexCommand>();
     let (watch_tx, watch_rx) = unbounded::<WatchBatch>();
@@ -237,16 +286,20 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
     };
     let engine = Arc::new(RwLock::new(engine));
 
-    let mut watcher = if args.no_watch {
+    let watcher = if args.no_watch {
         None
     } else {
-        Some(PrunedWatcher::start(&roots, watch_tx.clone())?)
+        Some(Arc::new(parking_lot::Mutex::new(Some(PrunedWatcher::start(
+            &roots,
+            watch_tx.clone(),
+        )?))))
     };
+    let roots_shared = Arc::new(RwLock::new(roots.clone()));
     let watch_suppress = Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new()));
     let indexer = spawn_indexer(
         engine.clone(),
         store.clone(),
-        roots.clone(),
+        roots_shared.clone(),
         watch_rx,
         cmd_rx,
         events.clone(),
@@ -266,7 +319,10 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
     let state = Arc::new(AppState {
         store: store.clone(),
         engine: engine.clone(),
-        roots: roots.clone(),
+        roots: roots_shared,
+        roots_config: args.roots_config.clone(),
+        demo_root,
+        watcher: watcher.clone(),
         ws_token: ws_token.clone(),
         bridge: Arc::new(RwLock::new(Some(bridge_info.clone()))),
         events: events.clone(),
@@ -300,8 +356,10 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
     .await;
 
     let _ = cmd_tx.send(IndexCommand::Shutdown);
-    if let Some(w) = watcher.as_mut() {
-        w.stop();
+    if let Some(w) = watcher {
+        if let Some(mut watcher) = w.lock().take() {
+            watcher.stop();
+        }
     }
     bridge.shutdown();
     let _ = indexer.join();
@@ -357,6 +415,38 @@ fn run_compact(args: CompactArgs) -> Result<()> {
 
 fn run_audit(args: AuditArgs) -> Result<()> {
     let store = Store::open(&args.db)?;
+    if let Some(out) = args.export_bundle.as_ref() {
+        let root = args.root.as_ref().ok_or_else(|| anyhow::anyhow!("--export-bundle requires --root"))?;
+        let manifest = export_archive_bundle(&store, root, out)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "format": manifest.format,
+                "files": manifest.files.len(),
+                "transactions": manifest.backup.transactions.len(),
+                "out": out.display().to_string(),
+                "audit": manifest.audit
+            }))?
+        );
+        return Ok(());
+    }
+    if let Some(bundle) = args.verify_bundle.as_ref() {
+        let report = verify_archive_bundle(bundle)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if !report.ok {
+            anyhow::bail!("archive bundle verification failed with {} issue(s)", report.issues.len());
+        }
+        return Ok(());
+    }
+    if let Some(bundle) = args.restore_bundle.as_ref() {
+        let root = args.root.as_ref().ok_or_else(|| anyhow::anyhow!("--restore-bundle requires --root"))?;
+        let report = restore_archive_bundle(&store, root, bundle, args.apply)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if !report.ok {
+            anyhow::bail!("archive bundle restore failed");
+        }
+        return Ok(());
+    }
     if let Some(path) = args.verify_backup.as_ref().or(args.restore_backup.as_ref()) {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| anyhow::anyhow!("failed to read archive backup {}: {e}", path.display()))?;

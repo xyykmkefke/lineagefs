@@ -75,10 +75,31 @@ assertAx('initial', initialAx, [
   { role: 'textbox', name: '搜索' },
   { role: 'button', name: '归档历史' },
   { role: 'button', name: '快捷键' },
+  { role: 'button', name: '索引目录' },
+  { role: 'button', name: '整理建议' },
 ]);
 await page.click('#btn-help');
 await page.waitForTimeout(150);
 results.shortcutHelp = await audit('shortcut help dialog');
+await page.keyboard.press('Escape');
+await page.click('#btn-roots');
+await page.waitForSelector('#roots-dialog:not(.hidden)', { timeout: 10000 });
+results.rootsDialog = await audit('roots dialog');
+const rootsAx = await axSnapshot();
+assertAx('roots-dialog', rootsAx, [
+  { role: 'dialog', name: '索引目录' },
+  { role: 'textbox', name: '文件夹绝对路径' },
+  { role: 'button', name: '添加目录' },
+]);
+await page.keyboard.press('Escape');
+await page.click('#btn-organize');
+await page.waitForFunction(() => {
+  const body = document.querySelector('#organize-body');
+  return body && body.innerText.length > 0 && !body.innerText.includes('正在分析');
+}, null, { timeout: 15000, polling: 150 });
+results.organizeDialog = await audit('organize suggestions dialog');
+const organizeAx = await axSnapshot();
+assertAx('organize-dialog', organizeAx, [{ role: 'dialog', name: '整理建议' }]);
 await page.keyboard.press('Escape');
 await page.click('#btn-import');
 await page.waitForTimeout(150);

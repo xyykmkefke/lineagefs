@@ -30,10 +30,12 @@
         </div>
         <div class="top-stats" id="top-stats" aria-live="polite"></div>
         <div class="top-actions">
+          <button id="btn-roots" class="btn ghost" title="管理索引目录（多根目录与重建索引）">索引目录</button>
           <button id="btn-fit" class="btn ghost" title="适配全图 (F)">适配全图</button>
           <button id="btn-rescan" class="btn ghost" title="触发局部差量校验">差量校验</button>
           <button id="btn-export" class="btn ghost" title="导出当前岛屿拓扑 JSON">导出拓扑</button>
           <button id="btn-import" class="btn ghost" title="导入拓扑 JSON（替换图数据库，物理文件零改动）">导入拓扑</button>
+          <button id="btn-organize" class="btn ghost" title="查看重复文件、可归档旧版本与命名建议">整理建议</button>
           <button id="btn-archive-history" class="btn ghost" title="查看归档事务并还原">归档历史</button>
           <input id="import-file" type="file" accept=".json,application/json" class="hidden" />
           <div id="conn-status" class="conn-status" role="status" aria-live="polite"><i></i><span>连接中</span></div>
@@ -84,6 +86,18 @@
         <div class="archive-panel archive-preview-panel">
           <div class="archive-head"><div><h2 id="archive-preview-title">确认归档旧版本</h2><small>仅移动旧版本到 .lineage_archive · 当前 HEAD 保持原位</small></div><button class="archive-close" data-archive-preview-close>关闭</button></div>
           <div id="archive-preview-body" class="archive-preview-body" aria-live="polite"></div>
+        </div>
+      </div>
+      <div id="organize-dialog" class="import-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="organize-title">
+        <div class="import-panel organize-panel">
+          <div class="archive-head"><div><h2 id="organize-title">整理建议</h2><small>只读建议 · 不自动修改磁盘文件 · 归档需显式确认</small></div><button class="archive-close" data-organize-close>关闭</button></div>
+          <div class="import-body" id="organize-body"></div>
+        </div>
+      </div>
+      <div id="roots-dialog" class="import-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="roots-title">
+        <div class="import-panel roots-panel">
+          <div class="archive-head"><div><h2 id="roots-title">索引目录</h2><small>本地只读扫描 · 支持多根目录 · 不会修改原始文件</small></div><button class="archive-close" data-roots-close id="roots-close-btn">关闭</button></div>
+          <div class="import-body" id="roots-body"></div>
         </div>
       </div>
       <div id="import-dialog" class="import-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="import-title">

@@ -495,3 +495,36 @@ impl From<&FileNode> for FileMeta {
         }
     }
 }
+
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganizeDuplicateGroup {
+    pub blake3_hash: String,
+    pub size_bytes: u64,
+    pub file_ids: Vec<FileId>,
+    pub file_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganizeArchiveCandidate {
+    pub stack_id: StackId,
+    pub stem_title: String,
+    pub old_file_ids: Vec<FileId>,
+    pub old_file_names: Vec<String>,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganizeNamingSuggestion {
+    pub file_id: FileId,
+    pub file_name: String,
+    pub issue: String,
+    pub suggested_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct OrganizeReport {
+    pub duplicates: Vec<OrganizeDuplicateGroup>,
+    pub archive_candidates: Vec<OrganizeArchiveCandidate>,
+    pub naming: Vec<OrganizeNamingSuggestion>,
+}

@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.2.0 — 2026-12-31
+
+### Added
+
+- **桌面端真实目录引导与多根管理**：daemon 根目录改为运行时可配置（`GET /api/roots`、`POST /api/roots`、`POST /api/roots/pick`、`POST /api/roots/demo`），支持多根目录、Windows 原生文件夹选择器、演示数据一键加载、`--roots-config` 持久化与 watcher 动态重配；桌面壳从 `%APPDATA%\ai.lineagefs.desktop\roots.json` 读取根目录并在首次启动进入引导；Web 顶栏新增“索引目录”对话框（首次欢迎引导、添加/移除根目录、选择文件夹、加载演示数据、保存并重建索引）。
+- **版本栈纠错与整理建议**：store 新增 `detach_from_stack(file_id)`，`POST /api/stack/detach` 与检视器“从版本栈分离”按钮可纠正误合并的版本栈并重建血缘；`GET /api/organize/suggestions` 返回重复内容组、可归档旧版本栈与命名建议，Web 新增“整理建议”对话框（只读建议、不自动修改/重命名磁盘文件，归档走确认预览）。
+- **脏数据与 watcher 长时 soak**：`scripts/soak_test.py` 生成损坏容器、Unicode/空格/深层路径、重复内容、空文件、64 KiB 级大文本尾部标记、忽略目录与多根目录，验证初始扫描、FTS 尾部/子串/中文检索、整理建议、动态多根、watcher 创建/修改/删除循环、rescan 与 doctor；CI e2e job 执行。
+- **FTS5 扩展**：文本摘要索引上限 16 KiB → 64 KiB；新增 `file_search_tri`（trigram tokenizer）用于子串/中文/非词首匹配（`engine=fts5-trigram`），旧 DB 自动回填，扫描/增量/删除/重建同步维护双表；Web 显示 `FTS5 子串` 标签。
+- **归档完整备份包**：CLI 新增 `audit --export-bundle <zip> --root <root>`、`--verify-bundle <zip>`、`--restore-bundle <zip> --root <root> [--apply]`；zip 含 `manifest.json`（审计、事务、文件 size/sha256）与 `archive/` 归档字节；校验哈希与条目；恢复默认 dry-run，`--apply` 恢复缺失归档文件（不覆盖冲突）并导入缺失事务元数据。
+- **发布加固与跨平台 CLI**：`scripts/generate_sbom.py` 生成 CycloneDX 1.5 SBOM（Cargo + npm 组件，当前 402 项），打包并随 release 发布、由 validator 校验；release workflow 新增 `linux-cli` / `macos-cli` job，发布 `lineagefs-daemon-linux-x64.tar.gz` 与 `lineagefs-daemon-macos-x64.tar.gz`；`package_release.py` 支持 `LINEAGEFS_EXTRA_ASSETS`；版本徽章同时检测 UI / daemon / 桌面壳 `desktop_version`。
+- **发布签名与更新说明**：新增 `docs/RELEASE_SIGNING.md` / `LineageFS-发布签名与更新说明.md`，记录 Authenticode、GPG/Sigstore、macOS 公证接入步骤与零云端本地更新流程。
+
+### Changed
+
+- E2E 增至 **67 项**：新增 `roots-api`、`search-trigram-api`、`roots-dialog`、`organize-dialog`；a11y 审计新增“索引目录”“整理建议”对话框与 AX 断言。
+- 版本号统一为 `1.2.0`（Cargo workspace/Tauri/npm package-lock/安装包名 `LineageFS_1.2.0_x64-setup.exe` / `LineageFS_1.2.0_x64_en-US.msi`）。
+- 发布必需资产新增 `sbom.cdx.json`、`lineagefs-daemon-linux-x64.tar.gz`、`lineagefs-daemon-macos-x64.tar.gz`；桌面 GUI 安装包仍为 Windows x86_64，Linux/macOS 当前提供 CLI daemon 包。
+
+### Tests
+
+- store 9 项（新增 trigram/64KiB 尾部检索、detach 与 organize 报告）；daemon 19 项（lib 2 含 archive bundle roundtrip + incremental 2 + cli 3 + server_api 12，新增 roots/organize/detach API 测试）；core 24 / gpu 4 / bridge 3。
+- E2E：WebGPU 67/67、Canvas2D 67/67；a11y `TOTAL_VIOLATIONS=0` / `AX_TREE_FAILURES=0` / `MOTION_FAILURES=0`（含 roots/organize 对话框）；`scripts/soak_test.py` 全部检查通过；SBOM 生成校验通过。
+
 ## v1.1.12 — 2026-12-31
 
 ### Fixed

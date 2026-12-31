@@ -129,6 +129,9 @@ def required_assets(version: str) -> list[str]:
         "README.txt",
         "LICENSE",
         "CHANGELOG.md",
+        "sbom.cdx.json",
+        "lineagefs-daemon-linux-x64.tar.gz",
+        "lineagefs-daemon-macos-x64.tar.gz",
     ]
 
 
@@ -274,6 +277,22 @@ def validate(
     for name in required_assets(version):
         if not (rel / name).is_file():
             issues.append(f"missing required release asset: {name}")
+
+    sbom_path = rel / "sbom.cdx.json"
+    if sbom_path.is_file():
+        try:
+            sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+            if sbom.get("bomFormat") != "CycloneDX" or sbom.get("specVersion") != "1.5":
+                issues.append("sbom.cdx.json: unexpected bomFormat/specVersion")
+            if not sbom.get("components"):
+                issues.append("sbom.cdx.json: components is empty")
+            meta_ver = ((sbom.get("metadata") or {}).get("component") or {}).get("version")
+            if meta_ver != version:
+                issues.append(f"sbom.cdx.json: metadata component version {meta_ver!r} != {version!r}")
+            else:
+                notes.append(f"sbom.cdx.json: CycloneDX 1.5, {len(sbom.get('components', []))} components")
+        except Exception as exc:
+            issues.append(f"sbom.cdx.json invalid: {exc}")
 
     sums_path = rel / "SHA256SUMS.txt"
     entries, sum_issues = parse_sha256sums(sums_path)

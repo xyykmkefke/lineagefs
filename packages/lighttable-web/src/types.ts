@@ -125,6 +125,7 @@ export interface SearchResponse {
 export interface Health {
   status: string;
   version: string;
+  desktop_version?: string | null;
   roots: string[];
   files: number;
   islands: number;
@@ -238,3 +239,57 @@ export const RELATION_COLORS: Record<RelationType, string> = {
   temporal_derivation: '#f59e0b',
   semantic_affinity: '#06b6d4',
 };
+
+
+export interface RootsInfo {
+  roots: string[];
+  demo_root: string | null;
+  home: string | null;
+  platform: string;
+  can_pick: boolean;
+}
+
+export interface RootsUpdateResponse {
+  ok: boolean;
+  roots: string[];
+  persisted: boolean;
+  stats: {
+    files: number;
+    islands: number;
+    stacks: number;
+    edges: number;
+    duration_ms: number;
+    bytes_read: number;
+    unpacked_files: number;
+    errors: number;
+  };
+}
+
+
+export interface OrganizeDuplicateGroup {
+  blake3_hash: string;
+  size_bytes: number;
+  file_ids: number[];
+  file_names: string[];
+}
+
+export interface OrganizeArchiveCandidate {
+  stack_id: number;
+  stem_title: string;
+  old_file_ids: number[];
+  old_file_names: string[];
+  total_bytes: number;
+}
+
+export interface OrganizeNamingSuggestion {
+  file_id: number;
+  file_name: string;
+  issue: string;
+  suggested_name: string;
+}
+
+export interface OrganizeReport {
+  duplicates: OrganizeDuplicateGroup[];
+  archive_candidates: OrganizeArchiveCandidate[];
+  naming: OrganizeNamingSuggestion[];
+}
