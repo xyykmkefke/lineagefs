@@ -2802,20 +2802,27 @@ function renderSearchPanel(
 ) {
   searchEngineLabel = engine;
   const qLower = q.toLowerCase();
-  const chips = SEARCH_GROUPS.map(
-    (g) => `<button class="search-filter ${searchFilter === g.id ? 'active' : ''}" data-search-filter="${g.id}" role="tab" aria-selected="${searchFilter === g.id}">${g.label}</button>`,
-  ).join('');
-  const engineLabel = engine === 'fts5-unicode61' ? ' · FTS5' : engine === 'like-fallback' ? ' · 子串' : '';
-  const head = `<div class="search-head"><div class="search-filters" role="tablist" aria-label="搜索类型筛选">${chips}</div><span class="search-count">${total} 个匹配${engineLabel}${total > rows.length ? ` · 显示前 ${rows.length}` : ''}</span></div>`;
-  if (!rows.length) {
-    searchResultsEl.innerHTML = `${head}<div class="search-empty">没有匹配的文件${searchFilter !== 'all' ? '，可切换到“全部”试试' : ''}</div>`;
-    searchResultsEl.classList.remove('hidden');
-    searchInput.setAttribute('aria-expanded', 'true');
-    return;
+  let head = searchResultsEl.querySelector<HTMLElement>('.search-head');
+  if (!head) {
+    const chips = SEARCH_GROUPS.map(
+      (g) => `<button class="search-filter" data-search-filter="${g.id}" role="tab" aria-selected="false">${g.label}</button>`,
+    ).join('');
+    searchResultsEl.innerHTML = `<div class="search-head"><div class="search-filters" role="tablist" aria-label="搜索类型筛选">${chips}</div><span class="search-count"></span></div><div class="search-list"></div>`;
+    head = searchResultsEl.querySelector<HTMLElement>('.search-head')!;
   }
-  searchResultsEl.innerHTML =
-    head +
-    rows
+  head.querySelectorAll<HTMLElement>('.search-filter').forEach((btn) => {
+    const active = btn.dataset.searchFilter === searchFilter;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  const engineLabel = engine === 'fts5-unicode61' ? ' · FTS5' : engine === 'like-fallback' ? ' · 子串' : '';
+  const count = head.querySelector<HTMLElement>('.search-count');
+  if (count) count.textContent = `${total} 个匹配${engineLabel}${total > rows.length ? ` · 显示前 ${rows.length}` : ''}`;
+  const list = searchResultsEl.querySelector<HTMLElement>('.search-list')!;
+  if (!rows.length) {
+    list.innerHTML = `<div class="search-empty">没有匹配的文件${searchFilter !== 'all' ? '，可切换到“全部”试试' : ''}</div>`;
+  } else {
+    list.innerHTML = rows
       .map(({ file: f, snippet, matched }, idx) => {
         const isl = islands.get(f.island_id);
         const snippetHtml = snippet ? `<span class="search-snippet">${highlightSearchMatch(snippet, qLower)}</span>` : '';
@@ -2827,10 +2834,10 @@ function renderSearchPanel(
       </button>`;
       })
       .join('');
+  }
   searchResultsEl.classList.remove('hidden');
   searchInput.setAttribute('aria-expanded', 'true');
 }
-
 function cancelServerSearch() {
   searchServerSeq += 1;
   if (searchServerTimer != null) {
@@ -2841,10 +2848,11 @@ function cancelServerSearch() {
 
 function scheduleServerSearch(q: string) {
   const seq = ++searchServerSeq;
+  const group = searchFilter;
   if (searchServerTimer != null) window.clearTimeout(searchServerTimer);
   searchServerTimer = window.setTimeout(() => {
     searchServerTimer = null;
-    void searchFiles(q, searchFilter, 20)
+    void searchFiles(q, group, 20)
       .then((res: SearchResponse) => {
         if (seq !== searchServerSeq || searchInput.value.trim() !== q || searchResultsEl.classList.contains('hidden')) return;
         const rows = res.hits

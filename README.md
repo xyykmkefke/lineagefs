@@ -246,7 +246,7 @@ python scripts/package_release.py
 - **v1.1.8 · token 与 CI**：所有 POST 变更 API 要求 `X-LineageFS-Token`，错误响应脱敏 `<root>`；新增 Windows E2E 与 macOS CI；WebGPU 小卡片采样 LOD；500k/1M 压测记录；发布 `v1.1.8`。
 - **v1.1.9 · 预览与桌面冒烟**：归档/还原 diff 预览（store/API/UI）、版本号统一 1.1.9、CI a11y strict + desktop-smoke、Canvas2D 内联投影/缓存渐变/密集采样（mid 16.5→32.6 fps）、归档错误路径上下文与确定性后缀；发布 `v1.1.9`。
 - **v1.1.10 · 维护能力与安全纵深**：新增 doctor/compact/audit CLI、store/HTTP 归档审计与导出、Web 审计按钮/状态/详情；除 health 外全部 `/api/*` token（header/cookie/query），health 下发 HttpOnly cookie；归档预览焦点陷阱/键盘确认/归还、reduced-motion；Canvas2D <12px 平均色 LOD（500k mid 31.3→96.2 fps）；release 版本/tag/哈希/路径/doctor 校验、macOS daemon tests、本地一键同步脚本；E2E 60/60、a11y 0/0/0；发布 `v1.1.10`。
-- **v1.1.12 · 搜索竞态修复**：关闭搜索面板时取消在途 FTS 请求并忽略延迟响应，修复选中后结果面板被重新打开的问题；WebGPU/Canvas2D E2E 稳定 63/63；发布 `v1.1.12`。
+- **v1.1.12 · 搜索竞态修复**：关闭搜索面板时取消在途 FTS 请求并忽略延迟响应，修复选中后结果面板被重新打开的问题；筛选头与结果列表分离渲染避免重绘丢点击；WebGPU/Canvas2D E2E 稳定 63/63；发布 `v1.1.12`。
 - **v1.1.11 · 归档自愈、FTS5 与版本检查**：`doctor --fix` dry-run/apply 归档自愈（mark restored / restore original / quarantine residual）、`audit --verify-backup/--restore-backup` 备份校验与导入演练；SQLite FTS5 全文检索（BM25、摘要片段、命中字段、LIKE 回退、旧 DB 自动回填）与 `/api/search`、Web 搜索摘要/分组；状态栏版本徽章与桌面壳启动版本探测（纯本地）；发布校验新增压缩包一致性并修复便携 zip 缺 README；store 7 / daemon 17；E2E 63/63；发布 `v1.1.11`。
 
 ## 目录

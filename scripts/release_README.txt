@@ -28,7 +28,7 @@ Quick start
 
 v1.1.12 highlights
 ------------------
-- Fixed async FTS5 search race: closing the search panel (Enter/Escape/result click/outside click) now cancels the in-flight debounced server search and ignores late responses, so results no longer reopen after selection; stabilizes the `search-keyboard-enter` E2E check (CI Canvas2D job).
+- Fixed async FTS5 search races: closing the search panel (Enter/Escape/result click/outside click) now cancels the in-flight debounced server search and ignores late responses, so results no longer reopen after selection; search filter chips stay mounted while async results update only the list and count, so rapid filter clicks are never lost to a re-render; stabilizes the Canvas2D E2E job.
 - All v1.1.11 features below are retained.
 
 v1.1.11 highlights (retained)
