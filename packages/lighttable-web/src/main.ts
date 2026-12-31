@@ -2127,6 +2127,7 @@ function renderRootsDialog() {
       <button class="btn ghost" type="button" data-roots-add>添加目录</button>
     </div>
     <div class="roots-hint">提示：建议先选择项目目录或资料文件夹，避免直接索引整个系统盘或用户主目录。支持多个根目录；保存后会重建本地索引，原始文件零改动。</div>
+    ${rootsInfo.persisted === false ? '<div class="roots-hint roots-warning" role="note">当前 daemon 未启用目录配置持久化（未传入 --roots-config）：目录修改只在本次运行有效，重启后可能恢复默认。桌面版和演示 daemon 会自动持久化。</div>' : ''}
     ${rootsNotice ? `<div class="roots-busy" role="status">${escapeHtml(rootsNotice)}</div>` : ''}
     <div class="roots-actions">
       <div>
@@ -2194,7 +2195,7 @@ async function saveRootsDraft() {
     rootsOnboarding = false;
     $('roots-dialog').classList.add('hidden');
     restoreModalFocus();
-    toast(`索引完成：${res.stats.files} 文件 / ${res.stats.islands} 岛屿 / ${res.stats.stacks} 栈 / ${res.stats.edges} 边`, 'ok');
+    toast(`索引完成：${res.stats.files} 文件 / ${res.stats.islands} 岛屿 / ${res.stats.stacks} 栈 / ${res.stats.edges} 边${res.persisted ? '' : '（当前 daemon 未持久化目录配置）'}`, res.persisted ? 'ok' : 'warn');
     await reloadAll();
     fitAll();
   } catch (err) {

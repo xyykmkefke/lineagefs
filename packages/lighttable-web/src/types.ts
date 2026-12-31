@@ -127,6 +127,8 @@ export interface Health {
   version: string;
   desktop_version?: string | null;
   roots: string[];
+  roots_persisted?: boolean;
+  watching?: boolean;
   files: number;
   islands: number;
   stacks: number;
@@ -247,6 +249,8 @@ export interface RootsInfo {
   home: string | null;
   platform: string;
   can_pick: boolean;
+  persisted?: boolean;
+  watching?: boolean;
 }
 
 export interface RootsUpdateResponse {

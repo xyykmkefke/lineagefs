@@ -280,6 +280,14 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
             let paths = diff_scan_paths(&roots, &engine);
             if !paths.is_empty() {
                 engine.apply_changes(&store, &paths)?;
+                match store.maybe_compact() {
+                    Ok(Some(report)) => eprintln!(
+                        "[store] auto compact {} -> {} bytes (saved {} bytes)",
+                        report.db_bytes_before, report.db_bytes_after, report.saved_bytes
+                    ),
+                    Ok(None) => {}
+                    Err(e) => eprintln!("[store] auto compact skipped: {e}"),
+                }
             }
         }
         (engine, None)

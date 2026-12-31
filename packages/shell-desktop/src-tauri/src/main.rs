@@ -1,32 +1,48 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::net::TcpStream;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde_json::Value;
 use tauri::Manager;
 
 const DEFAULT_PORT: u16 = 47820;
+const PORT_SCAN_LIMIT: u16 = 20;
 
 struct DaemonState(Mutex<Option<Child>>);
+
+struct DaemonLaunch {
+    child: Option<Child>,
+    port: u16,
+}
+
+struct HealthProbe {
+    desktop_version: Option<String>,
+}
 
 fn main() {
     tauri::Builder::default()
         .manage(DaemonState(Mutex::new(None)))
         .setup(|app| {
-            let child = start_daemon(app.handle());
-            *app.state::<DaemonState>().0.lock().unwrap() = child;
+            let launch = start_daemon(app.handle());
+            let port = launch.port;
+            *app.state::<DaemonState>().0.lock().unwrap() = launch.child;
             let handle = app.handle().clone();
-            let port = std::env::var("LINEAGEFS_PORT")
-                .ok()
-                .and_then(|v| v.parse::<u16>().ok())
-                .unwrap_or(DEFAULT_PORT);
             std::thread::spawn(move || {
                 for _ in 0..24 {
                     std::thread::sleep(Duration::from_millis(150));
-                    if port_open(port) {
+                    if probe_health(port).is_some() {
+                        if port != DEFAULT_PORT {
+                            if let Some(window) = handle.get_webview_window("main") {
+                                if let Ok(url) = tauri::Url::parse(&format!("http://127.0.0.1:{port}")) {
+                                    let _ = window.navigate(url);
+                                }
+                            }
+                        }
                         return;
                     }
                 }
@@ -81,15 +97,44 @@ fn port_open(port: u16) -> bool {
     .is_ok()
 }
 
-fn start_daemon(app: &tauri::AppHandle) -> Option<Child> {
-    let port = std::env::var("LINEAGEFS_PORT")
+fn preferred_port() -> u16 {
+    std::env::var("LINEAGEFS_PORT")
         .ok()
         .and_then(|v| v.parse::<u16>().ok())
-        .unwrap_or(DEFAULT_PORT);
-    if port_open(port) {
-        return None;
+        .unwrap_or(DEFAULT_PORT)
+}
+
+fn start_daemon(app: &tauri::AppHandle) -> DaemonLaunch {
+    let preferred = preferred_port();
+    let last = preferred.saturating_add(PORT_SCAN_LIMIT);
+
+    if let Some(health) = probe_health(preferred) {
+        if health.desktop_version.is_some() {
+            return DaemonLaunch { child: None, port: preferred };
+        }
     }
 
+    for port in preferred..=last {
+        if port == preferred {
+            continue;
+        }
+        if let Some(health) = probe_health(port) {
+            if health.desktop_version.is_some() {
+                return DaemonLaunch { child: None, port };
+            }
+        }
+    }
+
+    let port = if !port_open(preferred) {
+        preferred
+    } else {
+        (preferred..=last).find(|p| !port_open(*p)).unwrap_or(preferred)
+    };
+    let child = spawn_daemon(app, port);
+    DaemonLaunch { child, port }
+}
+
+fn spawn_daemon(app: &tauri::AppHandle, port: u16) -> Option<Child> {
     let daemon = resolve_daemon_bin()?;
     if let Some(daemon_version) = probe_daemon_version(&daemon) {
         let desktop_version = env!("CARGO_PKG_VERSION");
@@ -139,6 +184,29 @@ fn start_daemon(app: &tauri::AppHandle) -> Option<Child> {
             None
         }
     }
+}
+
+fn probe_health(port: u16) -> Option<HealthProbe> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(180)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_millis(600))).ok()?;
+    stream.set_write_timeout(Some(Duration::from_millis(300))).ok()?;
+    stream
+        .write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    let (_, body) = response.split_once("\r\n\r\n")?;
+    let value: Value = serde_json::from_str(body.trim()).ok()?;
+    if value.get("status").and_then(|v| v.as_str()) != Some("ok") {
+        return None;
+    }
+    Some(HealthProbe {
+        desktop_version: value
+            .get("desktop_version")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+    })
 }
 
 fn probe_daemon_version(bin: &Path) -> Option<String> {

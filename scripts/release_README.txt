@@ -1,19 +1,19 @@
-LineageFS v1.2.0 release bundle
+LineageFS v1.2.1 release bundle
 ================================
 
 Contents
 --------
 - lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore / doctor [--fix] / compact / audit [--verify-backup/--restore-backup]; FTS5 search API; topology import API; watcher suppression)
-- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.2.0 UI)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.2.1 UI)
 - demo_data/                120-file, 4-island demo corpus
 - demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 436 edges; daemon can rescan)
 - lineagefs-desktop.exe     Tauri v2 desktop shell (release build)
-- LineageFS_1.2.0_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
-- LineageFS_1.2.0_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.2.1_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.2.1_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
 - LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
 - SHA256SUMS.txt            SHA-256 checksums
 - LICENSE                   MIT license
-- CHANGELOG.md              v1.2.0 changelog
+- CHANGELOG.md              v1.2.1 changelog
 - sbom.cdx.json             CycloneDX 1.5 SBOM (Cargo + npm dependency inventory)
 - lineagefs-daemon-linux-x64.tar.gz   Linux x86_64 CLI bundle (daemon + README/LICENSE/CHANGELOG; build from source for GUI)
 - lineagefs-daemon-macos-x64.tar.gz   macOS x86_64 CLI bundle (daemon + README/LICENSE/CHANGELOG; build from source for GUI)
@@ -27,7 +27,17 @@ Quick start
 3. Open http://127.0.0.1:47820/ in Edge/Chrome (WebGPU recommended; Canvas2D fallback works).
 4. Optional desktop shell:
    lineagefs-desktop.exe
-   The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
+   The shell reuses a desktop-managed daemon, or starts its own on 127.0.0.1:47820
+   (or the next free port if 47820 is occupied by a demo/foreign daemon) using
+   %APPDATA%\ai.lineagefs.desktop\roots.json and lineagefs.db with the watcher on.
+
+v1.2.1 highlights
+------------------
+- Contentless FTS5 storage: file_search and file_search_tri no longer duplicate content columns (content='' / contentless_delete=1); old databases migrate automatically on first open (drop/rebuild + compact). Real corpus (4202 files) DB size: 147.3 MB -> 97.4 MB (-33.9%) with search/trigram results unchanged.
+- Automatic compact: Store::maybe_compact() checkpoints/vacuums when free pages >=256 and >=5%, or WAL >=8 MiB, after scans, root changes, rescan/reload, watcher deltas and startup diff.
+- Desktop shell no longer silently attaches to the 47820 demo daemon: it detects demo/foreign daemons, starts its own daemon on the next free port with desktop roots.json + watcher, and navigates the window there; existing desktop daemons are reused.
+- Demo daemon persistence: sync_local_release.py launches 47820 with demo-roots.json (--roots-config) and watcher enabled; /api/roots and /api/health expose persisted/roots_persisted/watching; the roots dialog warns when persistence is disabled.
+- Version: 1.2.1 (Cargo workspace/Tauri/npm package-lock/installers).
 
 v1.2.0 highlights
 ------------------
@@ -82,7 +92,7 @@ Notes
 - Browser 100k view (real 100,020-file graph, Edge WebGPU BC7 4096²): 2.65s load, 112fps fit-all, 149fps focused, 20MB VRAM.
 - Archive history: top-bar 归档历史 lists transactions, supports status filters, audit export/status, full detail, restore confirmation (with diff preview) and restore; /api/archive/history, /api/archive/preview, /api/restore/preview, /api/archive/audit, /api/archive/export.
 - Search: `/api/search?q=...&group=all|document|pdf|table|code|media|other&limit=20` uses FTS5 BM25 over name/URI/extension/keywords/text excerpt with LIKE fallback; UI shows snippets and matched fields.
-- Version check: click the `v1.2.0` status-bar badge to re-check UI vs daemon version; no network/cloud calls are made.
+- Version check: click the `v1.2.1` status-bar badge to re-check UI vs daemon version; no network/cloud calls are made.
 - Release validation: `python scripts/validate_release.py --dir release` checks version alignment, SHA256SUMS, daemon --version/doctor and local-path leaks; `python scripts/sync_local_release.py` syncs a published release into ../release and restarts 47820.
 - Release assets from v1.1.2 onward are built and published by GitHub Actions; old v1.0.0/v1.1.0/v1.1.1 assets with local build paths were removed (release history retained with note).
 - Still manual/deferred: human screen-reader walkthrough (see docs/LineageFS-人工无障碍验收清单.md) and full manual WCAG review; automated axe/AX/E2E checks pass.

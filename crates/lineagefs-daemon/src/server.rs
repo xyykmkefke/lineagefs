@@ -287,6 +287,8 @@ async fn health(State(state): State<Arc<AppState>>) -> Response {
         "version": env!("CARGO_PKG_VERSION"),
         "desktop_version": std::env::var("LINEAGEFS_DESKTOP_VERSION").ok(),
         "roots": roots_snapshot(&state).iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
+        "roots_persisted": state.roots_config.is_some(),
+        "watching": state.watcher.as_ref().map(|w| w.lock().is_some()).unwrap_or(false),
         "files": files,
         "islands": islands,
         "stacks": stacks,
@@ -1169,7 +1171,9 @@ async fn get_roots(State(state): State<Arc<AppState>>) -> Json<Value> {
         "demo_root": state.demo_root.as_ref().map(|p| p.to_string_lossy().to_string()),
         "home": home,
         "platform": std::env::consts::OS,
-        "can_pick": cfg!(target_os = "windows")
+        "can_pick": cfg!(target_os = "windows"),
+        "persisted": state.roots_config.is_some(),
+        "watching": state.watcher.as_ref().map(|w| w.lock().is_some()).unwrap_or(false)
     }))
 }
 
@@ -1565,6 +1569,7 @@ fn process_paths(
             let _ = events.send(json!({"type":"index_error","message":redact_roots(roots, &e.to_string())}).to_string());
         }
     }
+    maybe_auto_compact(store);
 }
 
 fn process_rescan(
@@ -1608,6 +1613,7 @@ fn process_rescan(
             }
         }
     }
+    maybe_auto_compact(store);
     let _ = events.send(json!({"type":"rescan_complete","paths":paths.len(),"now_ms":now_ms()}).to_string());
 }
 
@@ -1623,11 +1629,23 @@ fn process_reload(
             let files = new_engine.files.len();
             let islands = new_engine.islands.len();
             *engine.write() = new_engine;
+            maybe_auto_compact(store);
             let _ = events.send(json!({"type":"graph_reloaded","files":files,"islands":islands,"now_ms":now_ms()}).to_string());
         }
         Err(e) => {
             let _ = events.send(json!({"type":"index_error","message":redact_roots(roots, &e.to_string())}).to_string());
         }
+    }
+}
+
+fn maybe_auto_compact(store: &Store) {
+    match store.maybe_compact() {
+        Ok(Some(report)) => eprintln!(
+            "[store] auto compact {} -> {} bytes (saved {} bytes)",
+            report.db_bytes_before, report.db_bytes_after, report.saved_bytes
+        ),
+        Ok(None) => {}
+        Err(e) => eprintln!("[store] auto compact skipped: {e}"),
     }
 }
 

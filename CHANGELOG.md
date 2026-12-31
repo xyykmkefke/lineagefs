@@ -2,6 +2,22 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.2.1 — 2026-12-31
+
+### Changed
+
+- **FTS5 改为 contentless 存储，真实语料 DB 体积下降约 34%**：`file_search` 与 `file_search_tri` 使用 `content='' / contentless_delete=1`，不再重复保存文件名/路径/关键词/文本摘要副本；检索结果与摘要仍来自 `files`/`file_features`。旧 DB 首次打开自动检测并迁移（drop/rebuild 双 FTS 索引后 compact）。真实语料（`C:/Users/ASUS/Documents`，4202 文件）实测 `147,308,544 → 97,415,168` 字节（-33.9%），FTS/trigram 查询结果正常。
+- **自动 compact**：新增 `Store::maybe_compact()`，当空闲页 ≥256 且占比 ≥5%，或 WAL ≥8 MiB 时执行 `wal_checkpoint(TRUNCATE) + VACUUM`；在扫描、根目录变更、rescan/reload、watcher 增量与启动 diff 后自动检查，避免长期使用后 DB/WAL 膨胀。
+- **桌面壳与 47820 demo daemon 解耦**：桌面壳启动时探测 47820 及邻近端口；若 47820 被 demo/其他 daemon 占用，自动选择空闲端口启动自己的 daemon（使用 `%APPDATA%\ai.lineagefs.desktop\roots.json` 与 `lineagefs.db`，watcher 开启）并把窗口导航到该端口；若已存在桌面 daemon 则复用。修复直接启动桌面版时误连 demo daemon、导致目录修改不持久化且 watcher 不工作的问题。
+- **演示 daemon 持久化与 watcher**：`sync_local_release.py` 启动 47820 demo 时生成 `demo-roots.json` 并传入 `--roots-config`，同时启用 watcher；`/api/roots` 与 `/api/health` 新增 `persisted` / `roots_persisted` / `watching`；Web“索引目录”对话框在 daemon 未启用配置持久化时显示明确警告。
+- 版本号统一为 `1.2.1`（Cargo workspace/Tauri/npm package-lock/安装包名 `LineageFS_1.2.1_x64-setup.exe` / `LineageFS_1.2.1_x64_en-US.msi`）。
+
+### Tests
+
+- store 10 项（新增旧 FTS schema → contentless 自动迁移测试）；daemon 19 / core 24 / gpu 4 / bridge 3 通过；`scripts/check.sh`、`soak_test.py` 通过。
+- E2E WebGPU 67/67、Canvas2D 67/67；a11y `TOTAL_VIOLATIONS=0` / `AX_TREE_FAILURES=0` / `MOTION_FAILURES=0`；桌面壳在 47820 被 demo 占用时自动在 47821 启动并保持 `roots_persisted=true / watching=true` 已实测。
+- 真实语料迁移与检索复验（4202 文件，DB 147.3 MB → 97.4 MB）。
+
 ## v1.2.0 — 2026-12-31
 
 ### Added

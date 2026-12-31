@@ -71,11 +71,21 @@ impl Store {
         }
         let conn = Connection::open(&path)?;
         configure(&conn)?;
-        init_schema(&conn)?;
-        Ok(Self {
+        let migrated = init_schema(&conn)?;
+        let store = Self {
             conn: Mutex::new(conn),
             path,
-        })
+        };
+        if migrated {
+            match store.compact() {
+                Ok(report) => eprintln!(
+                    "[store] compacted after FTS storage migration: {} -> {} bytes",
+                    report.db_bytes_before, report.db_bytes_after
+                ),
+                Err(e) => eprintln!("[store] post-migration compact failed: {e}"),
+            }
+        }
+        Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -126,6 +136,30 @@ impl Store {
             db_bytes_after,
             saved_bytes: db_bytes_before as i64 - db_bytes_after as i64,
         })
+    }
+
+    /// Reclaim free pages and oversized WAL only when it is likely to pay off.
+    pub fn maybe_compact(&self) -> Result<Option<CompactReport>> {
+        let (page_count, free_pages, wal_bytes) = {
+            let conn = self.conn.lock();
+            let page_count: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap_or(0);
+            let free_pages: i64 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0)).unwrap_or(0);
+            (page_count, free_pages, self.wal_bytes())
+        };
+        let free_ratio = if page_count > 0 { free_pages * 100 / page_count } else { 0 };
+        let free_pages_worthwhile = free_pages >= AUTO_COMPACT_MIN_FREE_PAGES
+            && free_ratio >= AUTO_COMPACT_MIN_FREE_RATIO_PERCENT;
+        if free_pages_worthwhile || wal_bytes >= AUTO_COMPACT_MIN_WAL_BYTES {
+            self.compact().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn wal_bytes(&self) -> u64 {
+        let mut wal_path = self.path.as_os_str().to_os_string();
+        wal_path.push("-wal");
+        std::fs::metadata(PathBuf::from(wal_path)).map(|m| m.len()).unwrap_or(0)
     }
 
     pub fn audit_archive(&self) -> Result<ArchiveAudit> {
@@ -1184,8 +1218,8 @@ impl Store {
         tx.execute("DELETE FROM lineage_edges", [])?;
         tx.execute("DELETE FROM version_stack_members", [])?;
         tx.execute("DELETE FROM version_stacks", [])?;
-        tx.execute("DELETE FROM file_search", [])?;
-        tx.execute("DELETE FROM file_search_tri", [])?;
+        tx.execute_batch("DROP TABLE IF EXISTS file_search; DROP TABLE IF EXISTS file_search_tri;")?;
+        tx.execute_batch(FTS_SCHEMA_SQL)?;
         tx.execute("DELETE FROM file_features", [])?;
         tx.execute("DELETE FROM files", [])?;
         tx.execute("DELETE FROM islands", [])?;
@@ -1791,7 +1825,53 @@ fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn init_schema(conn: &Connection) -> Result<()> {
+const AUTO_COMPACT_MIN_FREE_PAGES: i64 = 256;
+const AUTO_COMPACT_MIN_FREE_RATIO_PERCENT: i64 = 5;
+const AUTO_COMPACT_MIN_WAL_BYTES: u64 = 8 * 1024 * 1024;
+
+const FTS_SCHEMA_SQL: &str = r#"
+CREATE VIRTUAL TABLE IF NOT EXISTS file_search USING fts5(
+    file_name,
+    uri,
+    extension,
+    keywords,
+    text_excerpt,
+    content = '',
+    contentless_delete = 1,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS file_search_tri USING fts5(
+    file_name,
+    uri,
+    extension,
+    keywords,
+    text_excerpt,
+    content = '',
+    contentless_delete = 1,
+    tokenize = 'trigram'
+);
+"#;
+
+fn init_schema(conn: &Connection) -> Result<bool> {
+    let mut migrated = false;
+    for table in ["file_search", "file_search_tri"] {
+        let sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
+                params![table],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(sql) = sql {
+            if !sql.contains("contentless_delete") {
+                migrated = true;
+            }
+        }
+    }
+    if migrated {
+        eprintln!("[store] migrating FTS5 tables to contentless storage");
+        conn.execute_batch("DROP TABLE IF EXISTS file_search; DROP TABLE IF EXISTS file_search_tri;")?;
+    }
     conn.execute_batch(
         r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -1889,26 +1969,11 @@ CREATE TABLE IF NOT EXISTS thumbnails (
     data BLOB NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS file_search USING fts5(
-    file_name,
-    uri,
-    extension,
-    keywords,
-    text_excerpt,
-    tokenize = 'unicode61 remove_diacritics 2'
-);
-CREATE VIRTUAL TABLE IF NOT EXISTS file_search_tri USING fts5(
-    file_name,
-    uri,
-    extension,
-    keywords,
-    text_excerpt,
-    tokenize = 'trigram'
-);
 "#,
     )?;
+    conn.execute_batch(FTS_SCHEMA_SQL)?;
     rebuild_search_index_if_needed(conn)?;
-    Ok(())
+    Ok(migrated)
 }
 
 fn upsert_file_tx(tx: &Transaction<'_>, node: &FileNode, features: &FileFeatures) -> Result<()> {
@@ -1985,8 +2050,8 @@ fn rebuild_search_index_if_needed(conn: &Connection) -> Result<()> {
     if files_count == fts_count && files_count == tri_count {
         return Ok(());
     }
-    conn.execute("DELETE FROM file_search", [])?;
-    conn.execute("DELETE FROM file_search_tri", [])?;
+    conn.execute_batch("DROP TABLE IF EXISTS file_search; DROP TABLE IF EXISTS file_search_tri;")?;
+    conn.execute_batch(FTS_SCHEMA_SQL)?;
     let mut stmt = conn.prepare(
         "SELECT f.id, f.file_name, f.uri, f.extension, COALESCE(ff.keywords,'[]'), COALESCE(ff.text_excerpt,'') FROM files f LEFT JOIN file_features ff ON ff.file_id=f.id",
     )?;
@@ -2993,5 +3058,49 @@ mod tests {
         let edges = store.edges_for_file(1).unwrap();
         assert!(!edges.iter().any(|e| e.relation_type == RelationType::VersionEvolution));
         assert!(store.detach_from_stack(1).is_err());
+    }
+
+    #[test]
+    fn migrates_legacy_fts_tables_to_contentless() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE VIRTUAL TABLE file_search USING fts5(file_name, uri, extension, keywords, text_excerpt, tokenize = 'unicode61 remove_diacritics 2');
+                 CREATE VIRTUAL TABLE file_search_tri USING fts5(file_name, uri, extension, keywords, text_excerpt, tokenize = 'trigram');",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        {
+            let conn = store.conn.lock();
+            for table in ["file_search", "file_search_tri"] {
+                let sql: String = conn
+                    .query_row(
+                        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
+                        params![table],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert!(sql.contains("contentless_delete"), "{sql}");
+                assert!(sql.contains("content=''") || sql.contains("content = ''"), "{sql}");
+            }
+        }
+        let node = make_test_node(1, "legacy.txt", 100, vec![1]);
+        store
+            .replace_graph(
+                &[node],
+                &[FileFeatures { file_id: 1, text_excerpt: "legacy photometry tail marker".into(), ..Default::default() }],
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let hit = store.search_files("photometry", 10, None).unwrap();
+        assert_eq!(hit.total, 1);
+        let sub = store.search_files("tometry", 10, None).unwrap();
+        assert_eq!(sub.engine, "fts5-trigram");
+        assert_eq!(sub.total, 1);
     }
 }

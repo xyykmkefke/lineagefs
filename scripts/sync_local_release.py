@@ -183,20 +183,24 @@ def stop_demo_listener(port: int = 47820) -> None:
 def restart_demo(rel: Path, version: str, port: int = 47820) -> dict:
     stop_demo_listener(port)
     daemon = rel / "lineagefs-daemon.exe"
+    roots_config = rel / "demo-roots.json"
+    roots_config.write_text(
+        json.dumps({"roots": ["demo_data"]}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     log_path = Path(tempfile.gettempdir()) / "lineagefs-demo-daemon.log"
     log_file = open(log_path, "ab")
     cmd = [
         str(daemon),
         "serve",
-        "--root",
-        "demo_data",
+        "--roots-config",
+        "demo-roots.json",
         "--db",
         "demo.db",
         "--bind",
         f"127.0.0.1:{port}",
         "--web-dist",
         "lighttable-web-dist",
-        "--no-watch",
         "--no-diff",
     ]
     flags = 0
@@ -296,6 +300,9 @@ def main() -> int:
 
         for old in rel.glob("demo.db*"):
             old.unlink()
+        demo_roots = rel / "demo-roots.json"
+        if demo_roots.exists():
+            demo_roots.unlink()
         daemon = rel / "lineagefs-daemon.exe"
         if not daemon.is_file():
             raise SystemExit("lineagefs-daemon.exe missing after copy")

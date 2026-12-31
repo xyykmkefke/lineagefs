@@ -1,7 +1,7 @@
 {
   "name": "@lineagefs/lighttable-web",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "LineageFS WebGPU optical light table",
   "license": "MIT",
   "repository": {

@@ -78,6 +78,14 @@ pub fn scan_roots(
     outcome.stats.edges = outcome.edges.len();
     outcome.stats.bytes_read = bytes_read;
     outcome.stats.errors = errors;
+    match store.maybe_compact() {
+        Ok(Some(report)) => eprintln!(
+            "[store] auto compact {} -> {} bytes (saved {} bytes)",
+            report.db_bytes_before, report.db_bytes_after, report.saved_bytes
+        ),
+        Ok(None) => {}
+        Err(e) => eprintln!("[store] auto compact skipped: {e}"),
+    }
     Ok(outcome)
 }
 
