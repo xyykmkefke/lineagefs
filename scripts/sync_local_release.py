@@ -252,6 +252,8 @@ def main() -> int:
             if not (assets_dir / name).is_file():
                 raise SystemExit(f"required asset missing from downloaded release: {name}")
         verify_upstream_assets(assets_dir, version)
+        if not args.no_restart:
+            stop_demo_listener(47820)
 
         current_installers = {f"LineageFS_{version}_x64-setup.exe", f"LineageFS_{version}_x64_en-US.msi"}
         for pattern in ("LineageFS_*_x64-setup.exe", "LineageFS_*_x64_en-US.msi"):
