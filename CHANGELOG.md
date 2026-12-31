@@ -6,7 +6,7 @@
 
 ### Changed
 
-- **FTS5 改为 contentless 存储，真实语料 DB 体积下降约 34%**：`file_search` 与 `file_search_tri` 使用 `content='' / contentless_delete=1`，不再重复保存文件名/路径/关键词/文本摘要副本；检索结果与摘要仍来自 `files`/`file_features`。旧 DB 首次打开自动检测并迁移（drop/rebuild 双 FTS 索引后 compact）。真实语料（`C:/Users/ASUS/Documents`，4202 文件）实测 `147,308,544 → 97,415,168` 字节（-33.9%），FTS/trigram 查询结果正常。
+- **FTS5 改为 contentless 存储，真实语料 DB 体积下降约 34%**：`file_search` 与 `file_search_tri` 使用 `content='' / contentless_delete=1`，不再重复保存文件名/路径/关键词/文本摘要副本；检索结果与摘要仍来自 `files`/`file_features`。旧 DB 首次打开自动检测并迁移（drop/rebuild 双 FTS 索引后 compact）。真实语料（本机 Documents 目录，4202 文件）实测 `147,308,544 → 97,415,168` 字节（-33.9%），FTS/trigram 查询结果正常。
 - **自动 compact**：新增 `Store::maybe_compact()`，当空闲页 ≥256 且占比 ≥5%，或 WAL ≥8 MiB 时执行 `wal_checkpoint(TRUNCATE) + VACUUM`；在扫描、根目录变更、rescan/reload、watcher 增量与启动 diff 后自动检查，避免长期使用后 DB/WAL 膨胀。
 - **桌面壳与 47820 demo daemon 解耦**：桌面壳启动时探测 47820 及邻近端口；若 47820 被 demo/其他 daemon 占用，自动选择空闲端口启动自己的 daemon（使用 `%APPDATA%\ai.lineagefs.desktop\roots.json` 与 `lineagefs.db`，watcher 开启）并把窗口导航到该端口；若已存在桌面 daemon 则复用。修复直接启动桌面版时误连 demo daemon、导致目录修改不持久化且 watcher 不工作的问题。
 - **演示 daemon 持久化与 watcher**：`sync_local_release.py` 启动 47820 demo 时生成 `demo-roots.json` 并传入 `--roots-config`，同时启用 watcher；`/api/roots` 与 `/api/health` 新增 `persisted` / `roots_persisted` / `watching`；Web“索引目录”对话框在 daemon 未启用配置持久化时显示明确警告。
