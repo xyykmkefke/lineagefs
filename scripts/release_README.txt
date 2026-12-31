@@ -1,19 +1,19 @@
-LineageFS v1.1.11 release bundle
+LineageFS v1.1.12 release bundle
 ================================
 
 Contents
 --------
 - lineagefs-daemon.exe      Rust daemon (scan / serve / export / archive / restore / doctor [--fix] / compact / audit [--verify-backup/--restore-backup]; FTS5 search API; topology import API; watcher suppression)
-- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.11 UI)
+- lighttable-web-dist/      Built WebGPU optical light table (served by daemon; v1.1.12 UI)
 - demo_data/                120-file, 4-island demo corpus
 - demo.db                   Demo SQLite WAL database (clean 120 files / 4 islands / 24 stacks / 436 edges; daemon can rescan)
 - lineagefs-desktop.exe     Tauri v2 desktop shell (release build)
-- LineageFS_1.1.11_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
-- LineageFS_1.1.11_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.1.12_x64-setup.exe  NSIS installer (bundles daemon, demo_data, web dist)
+- LineageFS_1.1.12_x64_en-US.msi  MSI installer (bundles daemon, demo_data, web dist)
 - LineageFS-portable-win64.zip   Portable zip (desktop + daemon + demo_data + web dist)
 - SHA256SUMS.txt            SHA-256 checksums
 - LICENSE                   MIT license
-- CHANGELOG.md              v1.1.11 changelog
+- CHANGELOG.md              v1.1.12 changelog
 - docs/                     Chinese reports (including second/third-phase plans and acceptance reports)
 
 Quick start
@@ -26,8 +26,13 @@ Quick start
    lineagefs-desktop.exe
    The shell probes 127.0.0.1:47820 and starts lineagefs-daemon.exe if needed.
 
-v1.1.11 highlights
+v1.1.12 highlights
 ------------------
+- Fixed async FTS5 search race: closing the search panel (Enter/Escape/result click/outside click) now cancels the in-flight debounced server search and ignores late responses, so results no longer reopen after selection; stabilizes the `search-keyboard-enter` E2E check (CI Canvas2D job).
+- All v1.1.11 features below are retained.
+
+v1.1.11 highlights (retained)
+-----------------------------
 - Archive self-heal: `doctor --fix` (dry-run) / `doctor --fix --apply` conservatively marks committed transactions restored when originals are back, restores missing originals from archived copies, and quarantines residual archived copies into `.lineage_archive/_residual/tx<id>/` without deleting files; unresolved conflicts are reported as unfixable.
 - Archive backup verify/import drill: `audit --verify-backup <json>`, `audit --restore-backup <json>` (dry-run) and `--apply` validate `lineagefs-archive-audit/v1` structure, conflicts and on-disk state, and can import missing transaction metadata without moving physical files.
 - FTS5 full-text search: `file_search` FTS5 virtual table indexes file name, URI, extension, keywords and text excerpt (first 16 KiB) with BM25 ranking; short/substring/Chinese fallback to LIKE; index stays in sync with scans/incremental updates and auto-backfills old DBs; new token-protected `GET /api/search?q=&group=&limit=`; Web search shows content snippets, matched fields and FTS5 engine label.
@@ -64,7 +69,7 @@ Notes
 - Browser 100k view (real 100,020-file graph, Edge WebGPU BC7 4096²): 2.65s load, 112fps fit-all, 149fps focused, 20MB VRAM.
 - Archive history: top-bar 归档历史 lists transactions, supports status filters, audit export/status, full detail, restore confirmation (with diff preview) and restore; /api/archive/history, /api/archive/preview, /api/restore/preview, /api/archive/audit, /api/archive/export.
 - Search: `/api/search?q=...&group=all|document|pdf|table|code|media|other&limit=20` uses FTS5 BM25 over name/URI/extension/keywords/text excerpt with LIKE fallback; UI shows snippets and matched fields.
-- Version check: click the `v1.1.11` status-bar badge to re-check UI vs daemon version; no network/cloud calls are made.
+- Version check: click the `v1.1.12` status-bar badge to re-check UI vs daemon version; no network/cloud calls are made.
 - Release validation: `python scripts/validate_release.py --dir release` checks version alignment, SHA256SUMS, daemon --version/doctor and local-path leaks; `python scripts/sync_local_release.py` syncs a published release into ../release and restarts 47820.
 - Release assets from v1.1.2 onward are built and published by GitHub Actions; old v1.0.0/v1.1.0/v1.1.1 assets with local build paths were removed (release history retained with note).
 - Still manual/deferred: human screen-reader walkthrough (see docs/LineageFS-人工无障碍验收清单.md) and full manual WCAG review; automated axe/AX/E2E checks pass.

@@ -2,6 +2,20 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格；版本号对应 Git 标签。
 
+## v1.1.12 — 2026-12-31
+
+### Fixed
+
+- 修复搜索异步竞态：FTS5 服务端响应在 Enter/Escape/点击选中/点击外部关闭搜索面板后返回，会把已关闭的结果面板重新打开，导致 `search-keyboard-enter` E2E 偶发失败（CI Canvas2D job）。现在关闭搜索面板时取消在途防抖/请求并使响应序号失效，且响应到达时若面板已隐藏则忽略；WebGPU 与重复 Canvas2D E2E 稳定 63/63。
+
+### Changed
+
+- 版本号统一为 `1.1.12`（Cargo workspace/Tauri/npm package-lock/安装包名 `LineageFS_1.1.12_x64-setup.exe` / `LineageFS_1.1.12_x64_en-US.msi`）。
+
+### Tests
+
+- E2E：WebGPU 63/63、Canvas2D 63/63（连续重复 3 次）；a11y `TOTAL_VIOLATIONS=0` / `AX_TREE_FAILURES=0` / `MOTION_FAILURES=0`；发布产物复验 63/63。
+
 ## v1.1.11 — 2026-12-31
 
 ### Added

@@ -2258,7 +2258,10 @@ function setupEvents() {
   window.addEventListener('pointerdown', (e) => {
     const t = e.target as Node;
     if (!contextMenuEl.contains(t)) hideContextMenu();
-    if (!searchResultsEl.contains(t) && t !== searchInput) searchResultsEl.classList.add('hidden');
+    if (!searchResultsEl.contains(t) && t !== searchInput) {
+      cancelServerSearch();
+      searchResultsEl.classList.add('hidden');
+    }
   });
 
   window.addEventListener('keydown', (e) => {
@@ -2313,6 +2316,7 @@ function setupEvents() {
     }
     if (e.key === 'Escape') {
       hideContextMenu();
+      cancelServerSearch();
       searchResultsEl.classList.add('hidden');
       if (!$('import-dialog').classList.contains('hidden')) {
         closeImportDialog();
@@ -2586,6 +2590,7 @@ function setupEvents() {
       const item = items[searchActiveIndex >= 0 ? searchActiveIndex : 0];
       if (item) {
         const id = Number(item.dataset.fileId);
+        cancelServerSearch();
         searchResultsEl.classList.add('hidden');
         searchActiveIndex = -1;
         searchInput.blur();
@@ -2596,6 +2601,7 @@ function setupEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      cancelServerSearch();
       searchResultsEl.classList.add('hidden');
       searchInput.blur();
     }
@@ -2613,6 +2619,7 @@ function setupEvents() {
     const item = target.closest<HTMLElement>('[data-file-id]');
     if (!item) return;
     const id = Number(item.dataset.fileId);
+    cancelServerSearch();
     searchResultsEl.classList.add('hidden');
     searchActiveIndex = -1;
     void selectFile(id);
@@ -2824,6 +2831,14 @@ function renderSearchPanel(
   searchInput.setAttribute('aria-expanded', 'true');
 }
 
+function cancelServerSearch() {
+  searchServerSeq += 1;
+  if (searchServerTimer != null) {
+    window.clearTimeout(searchServerTimer);
+    searchServerTimer = null;
+  }
+}
+
 function scheduleServerSearch(q: string) {
   const seq = ++searchServerSeq;
   if (searchServerTimer != null) window.clearTimeout(searchServerTimer);
@@ -2831,7 +2846,7 @@ function scheduleServerSearch(q: string) {
     searchServerTimer = null;
     void searchFiles(q, searchFilter, 20)
       .then((res: SearchResponse) => {
-        if (seq !== searchServerSeq || searchInput.value.trim() !== q) return;
+        if (seq !== searchServerSeq || searchInput.value.trim() !== q || searchResultsEl.classList.contains('hidden')) return;
         const rows = res.hits
           .map((h: SearchHit) => ({ file: files.get(h.file_id), snippet: h.snippet, matched: h.matched_fields }))
           .filter((row): row is { file: FileMeta; snippet: string; matched: string[] } => !!row.file);
@@ -2844,11 +2859,7 @@ function scheduleServerSearch(q: string) {
 function renderSearchResults(query: string) {
   const raw = query.trim();
   if (!raw) {
-    searchServerSeq += 1;
-    if (searchServerTimer != null) {
-      window.clearTimeout(searchServerTimer);
-      searchServerTimer = null;
-    }
+    cancelServerSearch();
     searchResultsEl.classList.add('hidden');
     searchResultsEl.innerHTML = '';
     searchInput.setAttribute('aria-expanded', 'false');
